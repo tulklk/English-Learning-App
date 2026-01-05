@@ -195,6 +195,19 @@ class DatabaseService {
         FOREIGN KEY (lessonId) REFERENCES lessons(id)
       );
     `);
+
+    // Studied flashcards table - tracks which flashcards have been studied
+    await this.db.execAsync(`
+      CREATE TABLE IF NOT EXISTS studied_flashcards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        flashcardId INTEGER NOT NULL,
+        lessonId INTEGER NOT NULL,
+        studiedAt TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (flashcardId) REFERENCES flashcards(id),
+        FOREIGN KEY (lessonId) REFERENCES lessons(id),
+        UNIQUE(flashcardId)
+      );
+    `);
   }
 
   private async seedData(): Promise<void> {
@@ -220,10 +233,21 @@ class DatabaseService {
           await this.seedFlashcardsForLesson(lesson.id, lesson.title);
         }
       }
-      return; // Data already seeded
+      
+      // Check if IELTS lessons exist, if not, add them
+      const ieltsLessons = await this.db.getAllAsync<Lesson>(
+        "SELECT * FROM lessons WHERE category = 'IELTS'"
+      );
+      
+      if (ieltsLessons.length === 0) {
+        console.log('IELTS lessons not found, adding them...');
+        await this.addIELTSLessons();
+      }
+      
+      return; // Data already seeded or updated
     }
 
-    // Insert lessons - Only TOEIC Lessons
+    // Insert all lessons - TOEIC and IELTS Lessons
     const lessons = [
       // TOEIC Lessons
       {
@@ -296,6 +320,21 @@ class DatabaseService {
         icon: '👥',
         iconColor: '#2980B9',
       },
+      // IELTS Lessons
+      {
+        title: 'IELTS Academic Vocabulary',
+        category: 'IELTS',
+        difficulty: 'Intermediate',
+        icon: '📝',
+        iconColor: '#9C27B0',
+      },
+      {
+        title: 'IELTS Writing & Speaking',
+        category: 'IELTS',
+        difficulty: 'Advanced',
+        icon: '✍️',
+        iconColor: '#E91E63',
+      },
     ];
 
     for (const lesson of lessons) {
@@ -328,6 +367,86 @@ class DatabaseService {
         `INSERT INTO user_progress (lessonId, totalCards, studiedCards, mastery) VALUES (?, ?, ?, ?)`,
         [lessonId, flashcards.length, 0, 0]
       );
+    }
+  }
+
+  async ensureIELTSLessons(): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) return;
+
+    const ieltsLessons = await this.db.getAllAsync<Lesson>(
+      "SELECT * FROM lessons WHERE category = 'IELTS'"
+    );
+    
+    if (ieltsLessons.length === 0) {
+      console.log('IELTS lessons not found, adding them...');
+      await this.addIELTSLessons();
+    }
+  }
+
+  private async addIELTSLessons(): Promise<void> {
+    if (!this.db) return;
+
+    const ieltsLessons = [
+      {
+        title: 'IELTS Academic Vocabulary',
+        category: 'IELTS',
+        difficulty: 'Intermediate',
+        icon: '📝',
+        iconColor: '#9C27B0',
+      },
+      {
+        title: 'IELTS Writing & Speaking',
+        category: 'IELTS',
+        difficulty: 'Advanced',
+        icon: '✍️',
+        iconColor: '#E91E63',
+      },
+    ];
+
+    for (const lesson of ieltsLessons) {
+      // Check if lesson already exists
+      const existing = await this.db.getFirstAsync<{ id: number }>(
+        'SELECT id FROM lessons WHERE title = ?',
+        [lesson.title]
+      );
+
+      if (existing) {
+        console.log(`Lesson "${lesson.title}" already exists, skipping...`);
+        continue;
+      }
+
+      const result = await this.db.runAsync(
+        `INSERT INTO lessons (title, category, difficulty, icon, iconColor) VALUES (?, ?, ?, ?, ?)`,
+        [lesson.title, lesson.category, lesson.difficulty, lesson.icon, lesson.iconColor]
+      );
+      const lessonId = result.lastInsertRowId;
+
+      // Insert flashcards for each lesson
+      const flashcards = this.getFlashcardsForLesson(lesson.title, lessonId!);
+      for (const card of flashcards) {
+        await this.db.runAsync(
+          `INSERT INTO flashcards (lessonId, word, phonetic, definition, definitionVi, example, \`order\`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [lessonId, card.word, card.phonetic, card.definition, card.definitionVi, card.example || null, card.order]
+        );
+      }
+
+      // Insert test questions for each lesson
+      const testQuestions = this.getTestQuestionsForLesson(lesson.title, lessonId!);
+      for (const question of testQuestions) {
+        await this.db.runAsync(
+          `INSERT INTO test_questions (lessonId, word, correctAnswer, options, \`order\`) VALUES (?, ?, ?, ?, ?)`,
+          [lessonId, question.word, question.correctAnswer, JSON.stringify(question.options), question.order]
+        );
+      }
+
+      // Initialize user progress
+      await this.db.runAsync(
+        `INSERT INTO user_progress (lessonId, totalCards, studiedCards, mastery) VALUES (?, ?, ?, ?)`,
+        [lessonId, flashcards.length, 0, 0]
+      );
+
+      console.log(`Added IELTS lesson: ${lesson.title}`);
     }
   }
 
@@ -1354,6 +1473,211 @@ class DatabaseService {
         { word: 'Lay off', phonetic: '/ˈlā ˈȯf/', definition: 'Dismiss employees', definitionVi: 'Sa thải', example: 'The company had to lay off workers.', order: 99 },
         { word: 'Redundancy', phonetic: '/ri-ˈdən-dən(t)-sē/', definition: 'The state of being no longer needed', definitionVi: 'Dư thừa', example: 'Face redundancy due to restructuring.', order: 100 },
       ],
+      // IELTS Lessons - Each lesson has 100 words
+      'IELTS Academic Vocabulary': [
+        { word: 'Analyze', phonetic: '/ˈa-nə-ˌlīz/', definition: 'Examine in detail', definitionVi: 'Phân tích', example: 'We need to analyze the data carefully.', order: 1 },
+        { word: 'Assess', phonetic: '/ə-ˈses/', definition: 'Evaluate or estimate', definitionVi: 'Đánh giá', example: 'Assess the impact of the policy.', order: 2 },
+        { word: 'Assume', phonetic: '/ə-ˈsüm/', definition: 'Take for granted', definitionVi: 'Giả định', example: 'We assume the data is accurate.', order: 3 },
+        { word: 'Authority', phonetic: '/ə-ˈthȯr-ə-tē/', definition: 'Power to give orders', definitionVi: 'Thẩm quyền', example: 'The authority approved the plan.', order: 4 },
+        { word: 'Available', phonetic: '/ə-ˈvā-lə-bəl/', definition: 'Able to be used', definitionVi: 'Có sẵn', example: 'The information is available online.', order: 5 },
+        { word: 'Benefit', phonetic: '/ˈbe-nə-ˌfit/', definition: 'Advantage or profit', definitionVi: 'Lợi ích', example: 'This offers many benefits.', order: 6 },
+        { word: 'Concept', phonetic: '/ˈkän-ˌsept/', definition: 'An abstract idea', definitionVi: 'Khái niệm', example: 'The concept is complex.', order: 7 },
+        { word: 'Consist', phonetic: '/kən-ˈsist/', definition: 'Be composed of', definitionVi: 'Bao gồm', example: 'The team consists of five members.', order: 8 },
+        { word: 'Constitute', phonetic: '/ˈkän(t)-stə-ˌtüt/', definition: 'Be a part of', definitionVi: 'Cấu thành', example: 'These factors constitute the problem.', order: 9 },
+        { word: 'Context', phonetic: '/ˈkän-ˌtekst/', definition: 'Circumstances surrounding something', definitionVi: 'Bối cảnh', example: 'Consider the historical context.', order: 10 },
+        { word: 'Contract', phonetic: '/ˈkän-ˌtrakt/', definition: 'A written agreement', definitionVi: 'Hợp đồng', example: 'Sign the contract today.', order: 11 },
+        { word: 'Create', phonetic: '/krē-ˈāt/', definition: 'Bring into existence', definitionVi: 'Tạo ra', example: 'Create a new account.', order: 12 },
+        { word: 'Data', phonetic: '/ˈdā-tə/', definition: 'Facts and statistics', definitionVi: 'Dữ liệu', example: 'We need more data.', order: 13 },
+        { word: 'Define', phonetic: '/di-ˈfīn/', definition: 'State the meaning of', definitionVi: 'Định nghĩa', example: 'Define the key terms.', order: 14 },
+        { word: 'Derive', phonetic: '/di-ˈrīv/', definition: 'Obtain from a source', definitionVi: 'Bắt nguồn', example: 'Derive conclusions from evidence.', order: 15 },
+        { word: 'Distribution', phonetic: '/ˌdis-trə-ˈbyü-shən/', definition: 'The way something is shared', definitionVi: 'Phân phối', example: 'Study the distribution of wealth.', order: 16 },
+        { word: 'Economic', phonetic: '/ˌe-kə-ˈnä-mik/', definition: 'Relating to economics', definitionVi: 'Kinh tế', example: 'Economic growth is slow.', order: 17 },
+        { word: 'Environment', phonetic: '/in-ˈvī-rən-mənt/', definition: 'Surroundings or conditions', definitionVi: 'Môi trường', example: 'Protect the environment.', order: 18 },
+        { word: 'Establish', phonetic: '/i-ˈsta-blish/', definition: 'Set up or create', definitionVi: 'Thiết lập', example: 'Establish a new company.', order: 19 },
+        { word: 'Estimate', phonetic: '/ˈe-stə-ˌmāt/', definition: 'Roughly calculate', definitionVi: 'Ước tính', example: 'Estimate the cost.', order: 20 },
+        { word: 'Evidence', phonetic: '/ˈe-və-dən(t)s/', definition: 'Information indicating truth', definitionVi: 'Bằng chứng', example: 'There is strong evidence.', order: 21 },
+        { word: 'Export', phonetic: '/ˈek-ˌspȯrt/', definition: 'Send goods abroad', definitionVi: 'Xuất khẩu', example: 'Export products to Asia.', order: 22 },
+        { word: 'Factor', phonetic: '/ˈfak-tər/', definition: 'A circumstance or influence', definitionVi: 'Yếu tố', example: 'Consider all factors.', order: 23 },
+        { word: 'Financial', phonetic: '/fə-ˈnan(t)-shəl/', definition: 'Relating to finance', definitionVi: 'Tài chính', example: 'Financial planning is important.', order: 24 },
+        { word: 'Formula', phonetic: '/ˈfȯr-myə-lə/', definition: 'A mathematical relationship', definitionVi: 'Công thức', example: 'Use the correct formula.', order: 25 },
+        { word: 'Function', phonetic: '/ˈfəŋ(k)-shən/', definition: 'Purpose or role', definitionVi: 'Chức năng', example: 'The function of this device.', order: 26 },
+        { word: 'Identify', phonetic: '/ī-ˈden-tə-ˌfī/', definition: 'Recognize or establish', definitionVi: 'Xác định', example: 'Identify the problem.', order: 27 },
+        { word: 'Income', phonetic: '/ˈin-ˌkəm/', definition: 'Money received', definitionVi: 'Thu nhập', example: 'Report your income.', order: 28 },
+        { word: 'Indicate', phonetic: '/ˈin-də-ˌkāt/', definition: 'Point out or show', definitionVi: 'Chỉ ra', example: 'The data indicates growth.', order: 29 },
+        { word: 'Individual', phonetic: '/ˌin-də-ˈvi-jə-wəl/', definition: 'A single person', definitionVi: 'Cá nhân', example: 'Each individual is unique.', order: 30 },
+        { word: 'Interpret', phonetic: '/in-ˈtər-prət/', definition: 'Explain the meaning', definitionVi: 'Giải thích', example: 'Interpret the results.', order: 31 },
+        { word: 'Involve', phonetic: '/in-ˈvälv/', definition: 'Include as a part', definitionVi: 'Bao gồm', example: 'This involves many steps.', order: 32 },
+        { word: 'Issue', phonetic: '/ˈi-shü/', definition: 'An important topic', definitionVi: 'Vấn đề', example: 'Discuss the issue.', order: 33 },
+        { word: 'Labor', phonetic: '/ˈlā-bər/', definition: 'Work or effort', definitionVi: 'Lao động', example: 'Labor costs are rising.', order: 34 },
+        { word: 'Legal', phonetic: '/ˈlē-gəl/', definition: 'Relating to law', definitionVi: 'Pháp lý', example: 'Seek legal advice.', order: 35 },
+        { word: 'Legislate', phonetic: '/ˈle-jə-ˌslāt/', definition: 'Make laws', definitionVi: 'Lập pháp', example: 'Parliament will legislate.', order: 36 },
+        { word: 'Major', phonetic: '/ˈmā-jər/', definition: 'Important or significant', definitionVi: 'Chính', example: 'A major problem.', order: 37 },
+        { word: 'Method', phonetic: '/ˈme-thəd/', definition: 'A way of doing something', definitionVi: 'Phương pháp', example: 'Use a different method.', order: 38 },
+        { word: 'Occur', phonetic: '/ə-ˈkər/', definition: 'Happen or take place', definitionVi: 'Xảy ra', example: 'When did this occur?', order: 39 },
+        { word: 'Percent', phonetic: '/pər-ˈsent/', definition: 'One part in a hundred', definitionVi: 'Phần trăm', example: 'Fifty percent of students.', order: 40 },
+        { word: 'Period', phonetic: '/ˈpir-ē-əd/', definition: 'A length of time', definitionVi: 'Thời kỳ', example: 'Over a long period.', order: 41 },
+        { word: 'Policy', phonetic: '/ˈpä-lə-sē/', definition: 'A course of action', definitionVi: 'Chính sách', example: 'Government policy changed.', order: 42 },
+        { word: 'Principle', phonetic: '/ˈprin(t)-sə-pəl/', definition: 'A fundamental truth', definitionVi: 'Nguyên tắc', example: 'Follow the principles.', order: 43 },
+        { word: 'Procedure', phonetic: '/prə-ˈsē-jər/', definition: 'A series of steps', definitionVi: 'Quy trình', example: 'Follow the procedure.', order: 44 },
+        { word: 'Process', phonetic: '/ˈprä-ˌses/', definition: 'A series of actions', definitionVi: 'Quá trình', example: 'The process is complex.', order: 45 },
+        { word: 'Require', phonetic: '/ri-ˈkwīr/', definition: 'Need or demand', definitionVi: 'Yêu cầu', example: 'This requires attention.', order: 46 },
+        { word: 'Research', phonetic: '/ri-ˈsərch/', definition: 'Systematic investigation', definitionVi: 'Nghiên cứu', example: 'Conduct research.', order: 47 },
+        { word: 'Respond', phonetic: '/ri-ˈspänd/', definition: 'React or reply', definitionVi: 'Phản hồi', example: 'Respond to the question.', order: 48 },
+        { word: 'Role', phonetic: '/ˈrōl/', definition: 'Function or position', definitionVi: 'Vai trò', example: 'Play an important role.', order: 49 },
+        { word: 'Section', phonetic: '/ˈsek-shən/', definition: 'A distinct part', definitionVi: 'Phần', example: 'Read this section.', order: 50 },
+        { word: 'Sector', phonetic: '/ˈsek-tər/', definition: 'A part of an economy', definitionVi: 'Lĩnh vực', example: 'The private sector.', order: 51 },
+        { word: 'Significant', phonetic: '/sig-ˈni-fə-kənt/', definition: 'Important or notable', definitionVi: 'Đáng kể', example: 'A significant change.', order: 52 },
+        { word: 'Similar', phonetic: '/ˈsi-mə-lər/', definition: 'Alike or comparable', definitionVi: 'Tương tự', example: 'Similar results.', order: 53 },
+        { word: 'Source', phonetic: '/ˈsȯrs/', definition: 'Origin or beginning', definitionVi: 'Nguồn', example: 'Check the source.', order: 54 },
+        { word: 'Specific', phonetic: '/spə-ˈsi-fik/', definition: 'Particular or precise', definitionVi: 'Cụ thể', example: 'Be more specific.', order: 55 },
+        { word: 'Structure', phonetic: '/ˈstrək-chər/', definition: 'Arrangement or organization', definitionVi: 'Cấu trúc', example: 'The structure is clear.', order: 56 },
+        { word: 'Theory', phonetic: '/ˈthir-ē/', definition: 'A system of ideas', definitionVi: 'Lý thuyết', example: 'Test the theory.', order: 57 },
+        { word: 'Vary', phonetic: '/ˈver-ē/', definition: 'Differ or change', definitionVi: 'Thay đổi', example: 'Prices vary by region.', order: 58 },
+        { word: 'Achieve', phonetic: '/ə-ˈchēv/', definition: 'Successfully complete', definitionVi: 'Đạt được', example: 'Achieve your goals.', order: 59 },
+        { word: 'Acquire', phonetic: '/ə-ˈkwīr/', definition: 'Obtain or gain', definitionVi: 'Thu được', example: 'Acquire new skills.', order: 60 },
+        { word: 'Administrate', phonetic: '/əd-ˈmi-nə-ˌstrāt/', definition: 'Manage or organize', definitionVi: 'Quản lý', example: 'Administrate the program.', order: 61 },
+        { word: 'Affect', phonetic: '/ə-ˈfekt/', definition: 'Influence or impact', definitionVi: 'Ảnh hưởng', example: 'This affects everyone.', order: 62 },
+        { word: 'Appropriate', phonetic: '/ə-ˈprō-prē-ət/', definition: 'Suitable or fitting', definitionVi: 'Phù hợp', example: 'Choose appropriate words.', order: 63 },
+        { word: 'Aspect', phonetic: '/ˈa-ˌspekt/', definition: 'A particular part', definitionVi: 'Khía cạnh', example: 'Consider every aspect.', order: 64 },
+        { word: 'Assist', phonetic: '/ə-ˈsist/', definition: 'Help or support', definitionVi: 'Hỗ trợ', example: 'Assist with the project.', order: 65 },
+        { word: 'Category', phonetic: '/ˈka-tə-ˌgȯr-ē/', definition: 'A class or division', definitionVi: 'Danh mục', example: 'Choose a category.', order: 66 },
+        { word: 'Chapter', phonetic: '/ˈchap-tər/', definition: 'A section of a book', definitionVi: 'Chương', example: 'Read chapter three.', order: 67 },
+        { word: 'Commission', phonetic: '/kə-ˈmi-shən/', definition: 'A group with authority', definitionVi: 'Ủy ban', example: 'The commission met today.', order: 68 },
+        { word: 'Community', phonetic: '/kə-ˈmyü-nə-tē/', definition: 'A group of people', definitionVi: 'Cộng đồng', example: 'Serve the community.', order: 69 },
+        { word: 'Complex', phonetic: '/ˈkäm-ˌpleks/', definition: 'Complicated or intricate', definitionVi: 'Phức tạp', example: 'A complex problem.', order: 70 },
+        { word: 'Computer', phonetic: '/kəm-ˈpyü-tər/', definition: 'An electronic device', definitionVi: 'Máy tính', example: 'Use the computer.', order: 71 },
+        { word: 'Conclude', phonetic: '/kən-ˈklüd/', definition: 'End or finish', definitionVi: 'Kết luận', example: 'Conclude the meeting.', order: 72 },
+        { word: 'Conduct', phonetic: '/kən-ˈdəkt/', definition: 'Carry out or organize', definitionVi: 'Tiến hành', example: 'Conduct a survey.', order: 73 },
+        { word: 'Consequence', phonetic: '/ˈkän(t)-sə-ˌkwen(t)s/', definition: 'A result or effect', definitionVi: 'Hậu quả', example: 'Face the consequences.', order: 74 },
+        { word: 'Construct', phonetic: '/kən-ˈstrəkt/', definition: 'Build or create', definitionVi: 'Xây dựng', example: 'Construct a building.', order: 75 },
+        { word: 'Consume', phonetic: '/kən-ˈsüm/', definition: 'Use up or eat', definitionVi: 'Tiêu thụ', example: 'Consume resources.', order: 76 },
+        { word: 'Credit', phonetic: '/ˈkre-dit/', definition: 'Recognition or acknowledgment', definitionVi: 'Tín dụng', example: 'Give credit where due.', order: 77 },
+        { word: 'Culture', phonetic: '/ˈkəl-chər/', definition: 'Customs and beliefs', definitionVi: 'Văn hóa', example: 'Respect different cultures.', order: 78 },
+        { word: 'Design', phonetic: '/di-ˈzīn/', definition: 'Plan or create', definitionVi: 'Thiết kế', example: 'Design a website.', order: 79 },
+        { word: 'Distinct', phonetic: '/di-ˈstiŋ(k)t/', definition: 'Clearly different', definitionVi: 'Khác biệt', example: 'Distinct characteristics.', order: 80 },
+        { word: 'Element', phonetic: '/ˈe-lə-mənt/', definition: 'A component part', definitionVi: 'Yếu tố', example: 'An essential element.', order: 81 },
+        { word: 'Equate', phonetic: '/i-ˈkwāt/', definition: 'Consider equal', definitionVi: 'Đồng nhất', example: 'Don\'t equate wealth with happiness.', order: 82 },
+        { word: 'Evaluate', phonetic: '/i-ˈval-yə-ˌwāt/', definition: 'Assess or judge', definitionVi: 'Đánh giá', example: 'Evaluate the performance.', order: 83 },
+        { word: 'Feature', phonetic: '/ˈfē-chər/', definition: 'A distinctive attribute', definitionVi: 'Tính năng', example: 'A key feature.', order: 84 },
+        { word: 'Final', phonetic: '/ˈfī-nəl/', definition: 'Last or ultimate', definitionVi: 'Cuối cùng', example: 'The final decision.', order: 85 },
+        { word: 'Focus', phonetic: '/ˈfō-kəs/', definition: 'Center of attention', definitionVi: 'Tập trung', example: 'Focus on the main issue.', order: 86 },
+        { word: 'Impact', phonetic: '/ˈim-ˌpakt/', definition: 'A strong effect', definitionVi: 'Tác động', example: 'The impact was significant.', order: 87 },
+        { word: 'Injury', phonetic: '/ˈin-jə-rē/', definition: 'Harm or damage', definitionVi: 'Thương tích', example: 'Suffer an injury.', order: 88 },
+        { word: 'Institute', phonetic: '/ˈin(t)-stə-ˌtüt/', definition: 'An organization', definitionVi: 'Viện', example: 'A research institute.', order: 89 },
+        { word: 'Invest', phonetic: '/in-ˈvest/', definition: 'Put money into', definitionVi: 'Đầu tư', example: 'Invest in education.', order: 90 },
+        { word: 'Item', phonetic: '/ˈī-təm/', definition: 'An individual thing', definitionVi: 'Mục', example: 'Each item is important.', order: 91 },
+        { word: 'Journal', phonetic: '/ˈjər-nəl/', definition: 'A periodical publication', definitionVi: 'Tạp chí', example: 'Read the journal.', order: 92 },
+        { word: 'Maintain', phonetic: '/mān-ˈtān/', definition: 'Keep in existence', definitionVi: 'Duy trì', example: 'Maintain high standards.', order: 93 },
+        { word: 'Normal', phonetic: '/ˈnȯr-məl/', definition: 'Usual or standard', definitionVi: 'Bình thường', example: 'Under normal circumstances.', order: 94 },
+        { word: 'Obtain', phonetic: '/əb-ˈtān/', definition: 'Get or acquire', definitionVi: 'Đạt được', example: 'Obtain permission.', order: 95 },
+        { word: 'Participate', phonetic: '/pär-ˈti-sə-ˌpāt/', definition: 'Take part in', definitionVi: 'Tham gia', example: 'Participate in the event.', order: 96 },
+        { word: 'Perceive', phonetic: '/pər-ˈsēv/', definition: 'Become aware of', definitionVi: 'Nhận thức', example: 'Perceive the difference.', order: 97 },
+        { word: 'Positive', phonetic: '/ˈpä-zə-tiv/', definition: 'Favorable or good', definitionVi: 'Tích cực', example: 'A positive attitude.', order: 98 },
+        { word: 'Potential', phonetic: '/pə-ˈten(t)-shəl/', definition: 'Possible or capable', definitionVi: 'Tiềm năng', example: 'Great potential.', order: 99 },
+        { word: 'Previous', phonetic: '/ˈprē-vē-əs/', definition: 'Coming before', definitionVi: 'Trước đó', example: 'The previous chapter.', order: 100 },
+      ],
+      'IELTS Writing & Speaking': [
+        { word: 'Accomplish', phonetic: '/ə-ˈkäm-plish/', definition: 'Achieve or complete successfully', definitionVi: 'Hoàn thành', example: 'Accomplish your goals.', order: 1 },
+        { word: 'Accurate', phonetic: '/ˈa-kyə-rət/', definition: 'Correct or precise', definitionVi: 'Chính xác', example: 'Accurate information.', order: 2 },
+        { word: 'Adequate', phonetic: '/ˈa-di-kwət/', definition: 'Satisfactory or acceptable', definitionVi: 'Đầy đủ', example: 'Adequate resources.', order: 3 },
+        { word: 'Advocate', phonetic: '/ˈad-və-ˌkāt/', definition: 'Publicly recommend', definitionVi: 'Ủng hộ', example: 'Advocate for change.', order: 4 },
+        { word: 'Ample', phonetic: '/ˈam-pəl/', definition: 'Plenty or abundant', definitionVi: 'Dồi dào', example: 'Ample evidence.', order: 5 },
+        { word: 'Analyze', phonetic: '/ˈa-nə-ˌlīz/', definition: 'Examine in detail', definitionVi: 'Phân tích', example: 'Analyze the data.', order: 6 },
+        { word: 'Apparent', phonetic: '/ə-ˈper-ənt/', definition: 'Clearly visible or obvious', definitionVi: 'Rõ ràng', example: 'The apparent reason.', order: 7 },
+        { word: 'Appreciate', phonetic: '/ə-ˈprē-shē-ˌāt/', definition: 'Recognize the value', definitionVi: 'Đánh giá cao', example: 'Appreciate your help.', order: 8 },
+        { word: 'Approach', phonetic: '/ə-ˈprōch/', definition: 'A way of dealing with', definitionVi: 'Cách tiếp cận', example: 'A new approach.', order: 9 },
+        { word: 'Arbitrary', phonetic: '/ˈär-bə-ˌtrer-ē/', definition: 'Based on random choice', definitionVi: 'Tùy ý', example: 'An arbitrary decision.', order: 10 },
+        { word: 'Aspect', phonetic: '/ˈa-ˌspekt/', definition: 'A particular part', definitionVi: 'Khía cạnh', example: 'Every aspect matters.', order: 11 },
+        { word: 'Assess', phonetic: '/ə-ˈses/', definition: 'Evaluate or estimate', definitionVi: 'Đánh giá', example: 'Assess the situation.', order: 12 },
+        { word: 'Associate', phonetic: '/ə-ˈsō-shē-ˌāt/', definition: 'Connect in mind', definitionVi: 'Liên kết', example: 'Associate with success.', order: 13 },
+        { word: 'Assumption', phonetic: '/ə-ˈsəm(p)-shən/', definition: 'A thing taken for granted', definitionVi: 'Giả định', example: 'Challenge assumptions.', order: 14 },
+        { word: 'Attain', phonetic: '/ə-ˈtān/', definition: 'Achieve or reach', definitionVi: 'Đạt được', example: 'Attain your objectives.', order: 15 },
+        { word: 'Attitude', phonetic: '/ˈa-tə-ˌtüd/', definition: 'A way of thinking', definitionVi: 'Thái độ', example: 'A positive attitude.', order: 16 },
+        { word: 'Attribute', phonetic: '/ˈa-trə-ˌbyüt/', definition: 'A quality or feature', definitionVi: 'Thuộc tính', example: 'A key attribute.', order: 17 },
+        { word: 'Aware', phonetic: '/ə-ˈwer/', definition: 'Having knowledge', definitionVi: 'Nhận thức', example: 'Be aware of risks.', order: 18 },
+        { word: 'Benefit', phonetic: '/ˈbe-nə-ˌfit/', definition: 'Advantage or profit', definitionVi: 'Lợi ích', example: 'Many benefits.', order: 19 },
+        { word: 'Capable', phonetic: '/ˈkā-pə-bəl/', definition: 'Having ability', definitionVi: 'Có khả năng', example: 'Capable of success.', order: 20 },
+        { word: 'Capacity', phonetic: '/kə-ˈpa-sə-tē/', definition: 'Ability or power', definitionVi: 'Năng lực', example: 'Full capacity.', order: 21 },
+        { word: 'Category', phonetic: '/ˈka-tə-ˌgȯr-ē/', definition: 'A class or division', definitionVi: 'Danh mục', example: 'Choose a category.', order: 22 },
+        { word: 'Cease', phonetic: '/ˈsēs/', definition: 'Come to an end', definitionVi: 'Chấm dứt', example: 'Cease operations.', order: 23 },
+        { word: 'Challenge', phonetic: '/ˈcha-lənj/', definition: 'A difficult task', definitionVi: 'Thách thức', example: 'Face challenges.', order: 24 },
+        { word: 'Circumstance', phonetic: '/ˈsər-kəm-ˌstan(t)s/', definition: 'A fact or condition', definitionVi: 'Hoàn cảnh', example: 'Under the circumstances.', order: 25 },
+        { word: 'Clarify', phonetic: '/ˈkler-ə-ˌfī/', definition: 'Make clear', definitionVi: 'Làm rõ', example: 'Clarify the issue.', order: 26 },
+        { word: 'Coherent', phonetic: '/kō-ˈhir-ənt/', definition: 'Logical and consistent', definitionVi: 'Mạch lạc', example: 'A coherent argument.', order: 27 },
+        { word: 'Coincide', phonetic: '/ˌkō-in-ˈsīd/', definition: 'Occur at the same time', definitionVi: 'Trùng hợp', example: 'Events coincide.', order: 28 },
+        { word: 'Commence', phonetic: '/kə-ˈmen(t)s/', definition: 'Begin or start', definitionVi: 'Bắt đầu', example: 'Commence the meeting.', order: 29 },
+        { word: 'Comment', phonetic: '/ˈkä-ˌment/', definition: 'A remark or observation', definitionVi: 'Bình luận', example: 'Make a comment.', order: 30 },
+        { word: 'Commission', phonetic: '/kə-ˈmi-shən/', definition: 'A group with authority', definitionVi: 'Ủy ban', example: 'The commission met.', order: 31 },
+        { word: 'Commit', phonetic: '/kə-ˈmit/', definition: 'Pledge or bind', definitionVi: 'Cam kết', example: 'Commit to excellence.', order: 32 },
+        { word: 'Community', phonetic: '/kə-ˈmyü-nə-tē/', definition: 'A group of people', definitionVi: 'Cộng đồng', example: 'Serve the community.', order: 33 },
+        { word: 'Compensate', phonetic: '/ˈkäm-pən-ˌsāt/', definition: 'Make up for', definitionVi: 'Bù đắp', example: 'Compensate for losses.', order: 34 },
+        { word: 'Complex', phonetic: '/ˈkäm-ˌpleks/', definition: 'Complicated', definitionVi: 'Phức tạp', example: 'A complex issue.', order: 35 },
+        { word: 'Component', phonetic: '/kəm-ˈpō-nənt/', definition: 'A part or element', definitionVi: 'Thành phần', example: 'A key component.', order: 36 },
+        { word: 'Comprehensive', phonetic: '/ˌkäm-pri-ˈhen(t)-siv/', definition: 'Complete or thorough', definitionVi: 'Toàn diện', example: 'A comprehensive study.', order: 37 },
+        { word: 'Comprise', phonetic: '/kəm-ˈprīz/', definition: 'Consist of', definitionVi: 'Bao gồm', example: 'Comprise five parts.', order: 38 },
+        { word: 'Concentrate', phonetic: '/ˈkän(t)-sən-ˌtrāt/', definition: 'Focus attention', definitionVi: 'Tập trung', example: 'Concentrate on work.', order: 39 },
+        { word: 'Concept', phonetic: '/ˈkän-ˌsept/', definition: 'An abstract idea', definitionVi: 'Khái niệm', example: 'The main concept.', order: 40 },
+        { word: 'Conclude', phonetic: '/kən-ˈklüd/', definition: 'End or finish', definitionVi: 'Kết luận', example: 'Conclude the discussion.', order: 41 },
+        { word: 'Concurrent', phonetic: '/kən-ˈkər-ənt/', definition: 'Existing at the same time', definitionVi: 'Đồng thời', example: 'Concurrent events.', order: 42 },
+        { word: 'Conduct', phonetic: '/kən-ˈdəkt/', definition: 'Carry out', definitionVi: 'Tiến hành', example: 'Conduct research.', order: 43 },
+        { word: 'Confer', phonetic: '/kən-ˈfər/', definition: 'Grant or bestow', definitionVi: 'Trao tặng', example: 'Confer a degree.', order: 44 },
+        { word: 'Confine', phonetic: '/kən-ˈfīn/', definition: 'Restrict or limit', definitionVi: 'Giới hạn', example: 'Confine to essentials.', order: 45 },
+        { word: 'Confirm', phonetic: '/kən-ˈfərm/', definition: 'Establish truth', definitionVi: 'Xác nhận', example: 'Confirm the appointment.', order: 46 },
+        { word: 'Conflict', phonetic: '/ˈkän-ˌflikt/', definition: 'A disagreement', definitionVi: 'Xung đột', example: 'Resolve the conflict.', order: 47 },
+        { word: 'Conform', phonetic: '/kən-ˈfȯrm/', definition: 'Comply with rules', definitionVi: 'Tuân theo', example: 'Conform to standards.', order: 48 },
+        { word: 'Consent', phonetic: '/kən-ˈsent/', definition: 'Permission or agreement', definitionVi: 'Đồng ý', example: 'Give consent.', order: 49 },
+        { word: 'Consequence', phonetic: '/ˈkän(t)-sə-ˌkwen(t)s/', definition: 'A result or effect', definitionVi: 'Hậu quả', example: 'Face consequences.', order: 50 },
+        { word: 'Considerable', phonetic: '/kən-ˈsi-dər-ə-bəl/', definition: 'Large or significant', definitionVi: 'Đáng kể', example: 'Considerable effort.', order: 51 },
+        { word: 'Consist', phonetic: '/kən-ˈsist/', definition: 'Be composed of', definitionVi: 'Bao gồm', example: 'Consist of three parts.', order: 52 },
+        { word: 'Constant', phonetic: '/ˈkän(t)-stənt/', definition: 'Continuous or unchanging', definitionVi: 'Liên tục', example: 'Constant improvement.', order: 53 },
+        { word: 'Constitute', phonetic: '/ˈkän(t)-stə-ˌtüt/', definition: 'Be a part of', definitionVi: 'Cấu thành', example: 'Constitute a majority.', order: 54 },
+        { word: 'Constrain', phonetic: '/kən-ˈstrān/', definition: 'Restrict or limit', definitionVi: 'Hạn chế', example: 'Constrain spending.', order: 55 },
+        { word: 'Construct', phonetic: '/kən-ˈstrəkt/', definition: 'Build or create', definitionVi: 'Xây dựng', example: 'Construct an argument.', order: 56 },
+        { word: 'Consult', phonetic: '/kən-ˈsəlt/', definition: 'Seek advice', definitionVi: 'Tham khảo', example: 'Consult an expert.', order: 57 },
+        { word: 'Consume', phonetic: '/kən-ˈsüm/', definition: 'Use up', definitionVi: 'Tiêu thụ', example: 'Consume resources.', order: 58 },
+        { word: 'Contact', phonetic: '/ˈkän-ˌtakt/', definition: 'Communication or touch', definitionVi: 'Liên hệ', example: 'Make contact.', order: 59 },
+        { word: 'Contain', phonetic: '/kən-ˈtān/', definition: 'Have within', definitionVi: 'Chứa đựng', example: 'Contain information.', order: 60 },
+        { word: 'Contemporary', phonetic: '/kən-ˈtem-pə-ˌrer-ē/', definition: 'Modern or current', definitionVi: 'Đương đại', example: 'Contemporary art.', order: 61 },
+        { word: 'Context', phonetic: '/ˈkän-ˌtekst/', definition: 'Circumstances', definitionVi: 'Bối cảnh', example: 'In this context.', order: 62 },
+        { word: 'Contract', phonetic: '/ˈkän-ˌtrakt/', definition: 'A written agreement', definitionVi: 'Hợp đồng', example: 'Sign a contract.', order: 63 },
+        { word: 'Contradict', phonetic: '/ˌkän-trə-ˈdikt/', definition: 'Assert the opposite', definitionVi: 'Mâu thuẫn', example: 'Contradict the claim.', order: 64 },
+        { word: 'Contrary', phonetic: '/ˈkän-ˌtrer-ē/', definition: 'Opposite in nature', definitionVi: 'Trái ngược', example: 'On the contrary.', order: 65 },
+        { word: 'Contrast', phonetic: '/ˈkän-ˌtrast/', definition: 'Difference', definitionVi: 'Tương phản', example: 'In contrast.', order: 66 },
+        { word: 'Contribute', phonetic: '/kən-ˈtri-byüt/', definition: 'Give or add', definitionVi: 'Đóng góp', example: 'Contribute to success.', order: 67 },
+        { word: 'Controversy', phonetic: '/ˈkän-trə-ˌvər-sē/', definition: 'Disagreement', definitionVi: 'Tranh cãi', example: 'A controversial issue.', order: 68 },
+        { word: 'Convene', phonetic: '/kən-ˈvēn/', definition: 'Come together', definitionVi: 'Tập trung', example: 'Convene a meeting.', order: 69 },
+        { word: 'Converse', phonetic: '/kən-ˈvərs/', definition: 'Have a conversation', definitionVi: 'Trò chuyện', example: 'Converse with friends.', order: 70 },
+        { word: 'Convert', phonetic: '/kən-ˈvərt/', definition: 'Change form', definitionVi: 'Chuyển đổi', example: 'Convert to digital.', order: 71 },
+        { word: 'Convince', phonetic: '/kən-ˈvin(t)s/', definition: 'Persuade', definitionVi: 'Thuyết phục', example: 'Convince the audience.', order: 72 },
+        { word: 'Cooperate', phonetic: '/kō-ˈä-pə-ˌrāt/', definition: 'Work together', definitionVi: 'Hợp tác', example: 'Cooperate effectively.', order: 73 },
+        { word: 'Coordinate', phonetic: '/kō-ˈȯr-də-ˌnāt/', definition: 'Organize harmoniously', definitionVi: 'Phối hợp', example: 'Coordinate activities.', order: 74 },
+        { word: 'Core', phonetic: '/ˈkȯr/', definition: 'Central or essential', definitionVi: 'Cốt lõi', example: 'Core values.', order: 75 },
+        { word: 'Corporate', phonetic: '/ˈkȯr-p(ə-)rət/', definition: 'Relating to business', definitionVi: 'Doanh nghiệp', example: 'Corporate culture.', order: 76 },
+        { word: 'Correspond', phonetic: '/ˌkȯr-ə-ˈspänd/', definition: 'Match or communicate', definitionVi: 'Tương ứng', example: 'Correspond with facts.', order: 77 },
+        { word: 'Couple', phonetic: '/ˈkə-pəl/', definition: 'A pair', definitionVi: 'Cặp', example: 'A couple of days.', order: 78 },
+        { word: 'Create', phonetic: '/krē-ˈāt/', definition: 'Bring into existence', definitionVi: 'Tạo ra', example: 'Create opportunities.', order: 79 },
+        { word: 'Credit', phonetic: '/ˈkre-dit/', definition: 'Recognition', definitionVi: 'Tín dụng', example: 'Give credit.', order: 80 },
+        { word: 'Criteria', phonetic: '/krī-ˈtir-ē-ə/', definition: 'Standards for judgment', definitionVi: 'Tiêu chí', example: 'Meet the criteria.', order: 81 },
+        { word: 'Crucial', phonetic: '/ˈkrü-shəl/', definition: 'Extremely important', definitionVi: 'Quan trọng', example: 'A crucial decision.', order: 82 },
+        { word: 'Culture', phonetic: '/ˈkəl-chər/', definition: 'Customs and beliefs', definitionVi: 'Văn hóa', example: 'Respect culture.', order: 83 },
+        { word: 'Currency', phonetic: '/ˈkər-ən(t)-sē/', definition: 'Money in use', definitionVi: 'Tiền tệ', example: 'Foreign currency.', order: 84 },
+        { word: 'Cycle', phonetic: '/ˈsī-kəl/', definition: 'A series of events', definitionVi: 'Chu kỳ', example: 'The life cycle.', order: 85 },
+        { word: 'Data', phonetic: '/ˈdā-tə/', definition: 'Facts and statistics', definitionVi: 'Dữ liệu', example: 'Collect data.', order: 86 },
+        { word: 'Debate', phonetic: '/di-ˈbāt/', definition: 'A formal discussion', definitionVi: 'Tranh luận', example: 'A heated debate.', order: 87 },
+        { word: 'Decade', phonetic: '/ˈde-ˌkād/', definition: 'A period of ten years', definitionVi: 'Thập kỷ', example: 'Over a decade.', order: 88 },
+        { word: 'Decline', phonetic: '/di-ˈklīn/', definition: 'Decrease or refuse', definitionVi: 'Suy giảm', example: 'Decline the offer.', order: 89 },
+        { word: 'Deduce', phonetic: '/di-ˈdüs/', definition: 'Infer or conclude', definitionVi: 'Suy luận', example: 'Deduce from evidence.', order: 90 },
+        { word: 'Define', phonetic: '/di-ˈfīn/', definition: 'State the meaning', definitionVi: 'Định nghĩa', example: 'Define terms clearly.', order: 91 },
+        { word: 'Definite', phonetic: '/ˈde-fə-nət/', definition: 'Certain or clear', definitionVi: 'Chắc chắn', example: 'A definite answer.', order: 92 },
+        { word: 'Demonstrate', phonetic: '/ˈde-mən-ˌstrāt/', definition: 'Show clearly', definitionVi: 'Chứng minh', example: 'Demonstrate ability.', order: 93 },
+        { word: 'Denote', phonetic: '/di-ˈnōt/', definition: 'Indicate or signify', definitionVi: 'Biểu thị', example: 'Denote importance.', order: 94 },
+        { word: 'Deny', phonetic: '/di-ˈnī/', definition: 'Refuse to admit', definitionVi: 'Phủ nhận', example: 'Deny the accusation.', order: 95 },
+        { word: 'Depress', phonetic: '/di-ˈpres/', definition: 'Make sad', definitionVi: 'Làm chán nản', example: 'The news depressed him.', order: 96 },
+        { word: 'Derive', phonetic: '/di-ˈrīv/', definition: 'Obtain from', definitionVi: 'Bắt nguồn', example: 'Derive from research.', order: 97 },
+        { word: 'Design', phonetic: '/di-ˈzīn/', definition: 'Plan or create', definitionVi: 'Thiết kế', example: 'Design a system.', order: 98 },
+        { word: 'Despite', phonetic: '/di-ˈspīt/', definition: 'In spite of', definitionVi: 'Mặc dù', example: 'Despite difficulties.', order: 99 },
+        { word: 'Detect', phonetic: '/di-ˈtekt/', definition: 'Discover or identify', definitionVi: 'Phát hiện', example: 'Detect problems early.', order: 100 },
+      ],
     };
 
     return flashcards[lessonTitle] || [];
@@ -1456,7 +1780,11 @@ class DatabaseService {
   async getAllLessons(): Promise<Lesson[]> {
     await this.ensureInitialized();
     if (!this.db) throw new Error('Database not initialized');
-    return await this.db.getAllAsync<Lesson>('SELECT * FROM lessons ORDER BY id');
+    
+    // Ensure IELTS lessons exist
+    await this.ensureIELTSLessons();
+    
+    return await this.db.getAllAsync<Lesson>('SELECT * FROM lessons ORDER BY category, id');
   }
 
   async getLessonById(id: number): Promise<Lesson | null> {
@@ -1693,6 +2021,132 @@ class DatabaseService {
       "SELECT SUM(cardsStudied) as total FROM study_sessions WHERE DATE(completedAt) = DATE('now')"
     );
     return result?.total || 0;
+  }
+
+  // Studied flashcards methods
+  async markFlashcardAsStudied(flashcardId: number, lessonId: number): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    // Check if already marked
+    const existing = await this.db.getFirstAsync<{ id: number }>(
+      'SELECT id FROM studied_flashcards WHERE flashcardId = ?',
+      [flashcardId]
+    );
+    
+    if (!existing) {
+      await this.db.runAsync(
+        'INSERT INTO studied_flashcards (flashcardId, lessonId) VALUES (?, ?)',
+        [flashcardId, lessonId]
+      );
+      
+      // Update user progress
+      const flashcards = await this.getFlashcardsByLessonId(lessonId);
+      const studiedCount = await this.getStudiedFlashcardsCount(lessonId);
+      const newMastery = flashcards.length > 0 ? (studiedCount / flashcards.length) * 100 : 0;
+      
+      await this.updateProgress(lessonId, studiedCount, newMastery);
+    }
+  }
+
+  async getStudiedFlashcardsCount(lessonId: number): Promise<number> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    const result = await this.db.getFirstAsync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM studied_flashcards WHERE lessonId = ?',
+      [lessonId]
+    );
+    return result?.count || 0;
+  }
+
+  async getStudiedFlashcardIds(lessonId: number): Promise<number[]> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    const results = await this.db.getAllAsync<{ flashcardId: number }>(
+      'SELECT flashcardId FROM studied_flashcards WHERE lessonId = ?',
+      [lessonId]
+    );
+    return results.map(r => r.flashcardId);
+  }
+
+  async isFlashcardStudied(flashcardId: number): Promise<boolean> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    const result = await this.db.getFirstAsync<{ id: number }>(
+      'SELECT id FROM studied_flashcards WHERE flashcardId = ?',
+      [flashcardId]
+    );
+    return !!result;
+  }
+
+  async getLastStudiedFlashcardIndex(lessonId: number): Promise<number> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    // Get the flashcard with highest order that has been studied
+    const result = await this.db.getFirstAsync<{ maxOrder: number }>(
+      `SELECT MAX(f.\`order\`) as maxOrder 
+       FROM flashcards f 
+       INNER JOIN studied_flashcards sf ON f.id = sf.flashcardId 
+       WHERE f.lessonId = ?`,
+      [lessonId]
+    );
+    
+    if (!result || !result.maxOrder) {
+      return 0; // No flashcards studied yet, start from beginning
+    }
+    
+    // Find the index of this flashcard in the ordered list
+    const allFlashcards = await this.db.getAllAsync<{ id: number; order: number }>(
+      'SELECT id, `order` FROM flashcards WHERE lessonId = ? ORDER BY `order`',
+      [lessonId]
+    );
+    
+    const index = allFlashcards.findIndex(f => f.order === result.maxOrder);
+    return index >= 0 ? index : 0;
+  }
+
+  async resetLessonProgress(lessonId: number): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    // Delete all studied flashcards for this lesson
+    await this.db.runAsync(
+      'DELETE FROM studied_flashcards WHERE lessonId = ?',
+      [lessonId]
+    );
+    
+    // Reset user progress
+    await this.updateProgress(lessonId, 0, 0);
+    
+    // Delete test results for this lesson
+    await this.db.runAsync(
+      'DELETE FROM test_results WHERE lessonId = ?',
+      [lessonId]
+    );
+  }
+
+  // Get test questions only for studied flashcards
+  async getTestQuestionsForStudiedFlashcards(lessonId: number): Promise<(Omit<TestQuestion, 'id' | 'lessonId' | 'options'> & { options: string[] })[]> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    // Get studied flashcard IDs
+    const studiedIds = await this.getStudiedFlashcardIds(lessonId);
+    
+    if (studiedIds.length === 0) {
+      return [];
+    }
+    
+    // Get flashcards for these IDs
+    const placeholders = studiedIds.map(() => '?').join(',');
+    const studiedFlashcards = await this.db.getAllAsync<Flashcard>(
+      `SELECT * FROM flashcards WHERE id IN (${placeholders}) ORDER BY \`order\``,
+      studiedIds
+    );
+    
+    // Generate test questions from studied flashcards
+    return this.generateTestQuestions(studiedFlashcards);
   }
 }
 

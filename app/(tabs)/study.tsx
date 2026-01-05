@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
+    Alert,
     ScrollView,
     StyleSheet,
     Text,
@@ -84,19 +85,38 @@ export default function StudyScreen() {
       console.log('Flashcards loaded:', cards.length);
       
       const progressData = await dbService.getUserProgress(id);
+      const studiedCount = await dbService.getStudiedFlashcardsCount(id);
       console.log('Progress data:', progressData);
+      console.log('Studied flashcards count:', studiedCount);
 
       if (lessonData) {
         setLesson(lessonData);
         setFlashcards(cards);
-        // Reset to first card when new flashcards are loaded
+        // Start from the last studied flashcard if available
         if (cards.length > 0) {
-          setCurrentIndex(0);
+          let startIndex = 0;
+          if (studiedCount > 0) {
+            // Get the last studied flashcard index
+            const lastStudiedIndex = await dbService.getLastStudiedFlashcardIndex(id);
+            console.log(`Lesson ${id}: Last studied flashcard index: ${lastStudiedIndex}, Total studied: ${studiedCount}`);
+            
+            // Continue from the next card after the last studied one
+            if (lastStudiedIndex >= 0) {
+              startIndex = lastStudiedIndex + 1;
+              // Make sure we don't exceed the array bounds
+              if (startIndex >= cards.length) {
+                startIndex = cards.length - 1; // Start from last card if we've studied all
+              }
+            }
+          }
+          console.log(`Starting from flashcard index: ${startIndex} (card ${startIndex + 1} of ${cards.length})`);
+          setCurrentIndex(startIndex);
           setIsFlipped(false);
         }
+        const mastery = cards.length > 0 ? (studiedCount / cards.length) * 100 : 0;
         setProgress({
-          studiedCards: progressData?.studiedCards || 0,
-          mastery: progressData?.mastery || 0,
+          studiedCards: studiedCount,
+          mastery: mastery,
         });
       } else {
         setError('Lesson not found');
@@ -107,17 +127,26 @@ export default function StudyScreen() {
     }
   };
 
-  const handleFlip = () => {
+  const handleFlip = async () => {
     setIsFlipped(!isFlipped);
+    // Mark flashcard as studied when user flips to see definition
+    if (!isFlipped && lesson && currentCard) {
+      await dbService.markFlashcardAsStudied(currentCard.id, lesson.id);
+    }
   };
 
   const handleNext = async () => {
+    // Mark current flashcard as studied before moving to next
+    if (lesson && currentCard) {
+      await dbService.markFlashcardAsStudied(currentCard.id, lesson.id);
+    }
+
     if (currentIndex < flashcards.length - 1 && flashcards.length > 0) {
       // Animate card out
       cardOpacity.value = withTiming(0, { duration: 200 });
       cardTranslateX.value = withSpring(-300);
       
-      setTimeout(() => {
+      setTimeout(async () => {
         const nextIndex = currentIndex + 1;
         if (nextIndex < flashcards.length && flashcards[nextIndex]) {
           setCurrentIndex(nextIndex);
@@ -126,13 +155,14 @@ export default function StudyScreen() {
           cardTranslateX.value = 300;
           cardOpacity.value = withTiming(1, { duration: 200 });
           cardTranslateX.value = withSpring(0);
-          updateProgress();
+          await updateProgress();
         }
       }, 200);
     } else {
       // Finished all cards, save study session
       if (lesson) {
         await dbService.saveStudySession(lesson.id, flashcards.length);
+        await updateProgress();
       }
     }
   };
@@ -157,22 +187,58 @@ export default function StudyScreen() {
     }
   };
 
-  const handleRefresh = () => {
-    cardOpacity.value = withTiming(0, { duration: 200 });
-    setTimeout(() => {
-      setCurrentIndex(0);
-      setIsFlipped(false);
-      cardOpacity.value = withTiming(1, { duration: 200 });
-    }, 200);
+  const handleRefresh = async () => {
+    if (!lesson) return;
+    
+    // Show confirmation alert
+    Alert.alert(
+      'Reset Lesson',
+      'Are you sure you want to reset this lesson? This will clear all your progress and studied flashcards for this lesson.',
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              // Reset lesson progress (delete all studied flashcards)
+              await dbService.resetLessonProgress(lesson.id);
+              
+              // Animate card out
+              cardOpacity.value = withTiming(0, { duration: 200 });
+              
+              setTimeout(async () => {
+                // Reset to first flashcard
+                setCurrentIndex(0);
+                setIsFlipped(false);
+                
+                // Reload lesson data to update progress
+                await loadLessonData(lesson.id);
+                
+                // Animate card in
+                cardOpacity.value = withTiming(1, { duration: 200 });
+              }, 200);
+            } catch (error) {
+              console.error('Error resetting lesson:', error);
+              Alert.alert('Error', 'Failed to reset lesson. Please try again.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const updateProgress = async () => {
     if (!lesson) return;
-    const newStudiedCards = Math.max(progress.studiedCards, currentIndex + 1);
-    const newMastery = (newStudiedCards / flashcards.length) * 100;
+    // Get actual count of studied flashcards from database
+    const studiedCount = await dbService.getStudiedFlashcardsCount(lesson.id);
+    const newMastery = (studiedCount / flashcards.length) * 100;
     
-    await dbService.updateProgress(lesson.id, newStudiedCards, newMastery);
-    setProgress({ studiedCards: newStudiedCards, mastery: newMastery });
+    await dbService.updateProgress(lesson.id, studiedCount, newMastery);
+    setProgress({ studiedCards: studiedCount, mastery: newMastery });
   };
 
   const handlePronounce = () => {
@@ -261,6 +327,7 @@ export default function StudyScreen() {
           word={currentCard.word}
           phonetic={currentCard.phonetic}
           definition={currentCard.definition}
+          definitionVi={currentCard.definitionVi}
           example={currentCard.example}
           isFlipped={isFlipped}
           onFlip={handleFlip}
@@ -280,7 +347,7 @@ export default function StudyScreen() {
         />
 
         <TouchableOpacity style={styles.refreshButton} onPress={handleRefresh}>
-          <Ionicons name="refresh" size={24} color="#0a7ea4" />
+          <Ionicons name="refresh-circle" size={28} color="#0a7ea4" />
         </TouchableOpacity>
 
         <AnimatedButton

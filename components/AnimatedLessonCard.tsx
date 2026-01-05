@@ -14,6 +14,7 @@ interface AnimatedLessonCardProps {
   difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
   icon: string;
   cardCount: number;
+  studiedCount?: number;
   difficultyColors: { bg: string; text: string };
   onStudy: () => void;
   onTest: () => void;
@@ -27,12 +28,19 @@ export default function AnimatedLessonCard({
   difficulty,
   icon,
   cardCount,
+  studiedCount = 0,
   difficultyColors,
   onStudy,
   onTest,
   onDelete,
   index,
 }: AnimatedLessonCardProps) {
+  // Debug: Log studiedCount
+  useEffect(() => {
+    if (studiedCount > 0) {
+      console.log(`[AnimatedLessonCard] "${title}": ${studiedCount} studied`);
+    }
+  }, [studiedCount, title]);
   const translateY = useSharedValue(50);
   const opacity = useSharedValue(0);
   const scale = useSharedValue(0.9);
@@ -64,27 +72,38 @@ export default function AnimatedLessonCard({
           <Text style={styles.lessonIcon}>{icon}</Text>
         </View>
         <View style={styles.lessonInfo}>
-          <Text style={styles.lessonTitle}>{title}</Text>
-          <Text style={styles.lessonCategory}>{category}</Text>
+          <Text style={styles.lessonTitle} numberOfLines={2} ellipsizeMode="tail">
+            {title}
+          </Text>
+          <Text style={styles.lessonCategory} numberOfLines={1} ellipsizeMode="tail">
+            {category}
+          </Text>
         </View>
-        <View style={styles.headerRight}>
-          <View style={[styles.difficultyBadge, { backgroundColor: difficultyColors.bg }]}>
-            <Text style={[styles.difficultyText, { color: difficultyColors.text }]}>
-              {difficulty}
-            </Text>
+        {onDelete && (
+          <TouchableOpacity
+            style={styles.deleteButton}
+            onPress={onDelete}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Ionicons name="trash-outline" size={20} color="#d32f2f" />
+          </TouchableOpacity>
+        )}
+      </View>
+      <View style={styles.metaRow}>
+        <View style={[styles.difficultyBadge, { backgroundColor: difficultyColors.bg }]}>
+          <Text style={[styles.difficultyText, { color: difficultyColors.text }]}>
+            {difficulty}
+          </Text>
+        </View>
+        <View style={styles.cardCountContainer}>
+          <View>
+            <Text style={styles.cardCount}>{cardCount} flashcards</Text>
+            {studiedCount !== undefined && studiedCount > 0 && (
+              <Text style={styles.studiedCount}>{studiedCount} studied</Text>
+            )}
           </View>
-          {onDelete && (
-            <TouchableOpacity
-              style={styles.deleteButton}
-              onPress={onDelete}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            >
-              <Ionicons name="trash-outline" size={20} color="#d32f2f" />
-            </TouchableOpacity>
-          )}
         </View>
       </View>
-      <Text style={styles.cardCount}>{cardCount} flashcards</Text>
       <View style={styles.actionButtons}>
         <TouchableOpacity style={styles.studyButton} onPress={onStudy}>
           <Ionicons name="play" size={16} color="#fff" />
@@ -134,19 +153,25 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   lessonTitle: {
-    fontSize: 18,
+    fontSize: 15,
     fontWeight: 'bold',
     color: '#333',
     marginBottom: 4,
+    lineHeight: 20,
   },
   lessonCategory: {
-    fontSize: 14,
+    fontSize: 12,
     color: '#666',
   },
-  headerRight: {
+  deleteButton: {
+    padding: 4,
+    marginLeft: 8,
+  },
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    marginBottom: 16,
+    gap: 12,
   },
   difficultyBadge: {
     paddingHorizontal: 12,
@@ -157,13 +182,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  deleteButton: {
-    padding: 4,
+  cardCountContainer: {
+    flex: 1,
+    alignItems: 'flex-end',
   },
   cardCount: {
     fontSize: 14,
     color: '#666',
-    marginBottom: 16,
+    textAlign: 'right',
+  },
+  studiedCount: {
+    fontSize: 12,
+    color: '#0a7ea4',
+    fontWeight: '600',
+    marginTop: 2,
   },
   actionButtons: {
     flexDirection: 'row',

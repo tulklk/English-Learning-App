@@ -14,6 +14,7 @@ interface AnimatedFlashcardProps {
   word: string;
   phonetic: string;
   definition: string;
+  definitionVi?: string;
   example?: string;
   isFlipped: boolean;
   onFlip: () => void;
@@ -24,6 +25,7 @@ export default function AnimatedFlashcard({
   word,
   phonetic,
   definition,
+  definitionVi,
   example,
   isFlipped,
   onFlip,
@@ -102,6 +104,9 @@ export default function AnimatedFlashcard({
           <Text style={styles.flashcardLabel}>Word</Text>
           <Text style={styles.flashcardWord}>{word}</Text>
           <Text style={styles.flashcardPhonetic}>{phonetic}</Text>
+          {definitionVi && (
+            <Text style={styles.definitionViText}>{definitionVi}</Text>
+          )}
           <TouchableOpacity
             style={styles.pronounceButton}
             onPress={(e) => {
@@ -178,7 +183,7 @@ const styles = StyleSheet.create({
   flashcardPhonetic: {
     fontSize: 18,
     color: '#fff',
-    marginBottom: 24,
+    marginBottom: 16,
     fontStyle: 'italic',
   },
   flashcardDefinition: {
@@ -186,6 +191,13 @@ const styles = StyleSheet.create({
     color: '#fff',
     textAlign: 'center',
     lineHeight: 28,
+    marginBottom: 16,
+  },
+  definitionViText: {
+    fontSize: 18,
+    color: '#fff',
+    fontWeight: '500',
+    textAlign: 'center',
     marginBottom: 20,
   },
   pronounceButton: {
