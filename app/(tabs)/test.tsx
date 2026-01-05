@@ -5,6 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  FlatList,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { dbService, TestQuestion, Lesson } from '@/services/database';
@@ -15,35 +16,70 @@ export default function TestScreen() {
   const router = useRouter();
   const lessonId = params.lessonId ? parseInt(params.lessonId as string) : null;
 
+  const [lessons, setLessons] = useState<Lesson[]>([]);
+  const [lessonsWithCount, setLessonsWithCount] = useState<Array<Lesson & { cardCount: number }>>([]);
+  const [selectedLessonId, setSelectedLessonId] = useState<number | null>(lessonId);
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [questions, setQuestions] = useState<TestQuestion[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [showResult, setShowResult] = useState(false);
+  const [showLessonSelection, setShowLessonSelection] = useState(!lessonId);
 
   useEffect(() => {
-    loadData();
+    loadLessons();
+    if (lessonId) {
+      loadTestData(lessonId);
+    }
   }, [lessonId]);
 
+  const loadLessons = async () => {
+    const allLessons = await dbService.getAllLessons();
+    setLessons(allLessons);
+    
+    // Load card count for each lesson
+    const lessonsWithCardCount = await Promise.all(
+      allLessons.map(async (lesson) => {
+        const flashcards = await dbService.getFlashcardsByLessonId(lesson.id);
+        return {
+          ...lesson,
+          cardCount: flashcards.length,
+        };
+      })
+    );
+    setLessonsWithCount(lessonsWithCardCount);
+  };
+
   const loadData = async () => {
-    if (!lessonId) {
-      const lessons = await dbService.getAllLessons();
-      if (lessons.length > 0) {
-        await loadTestData(lessons[0].id);
-      }
+    if (!selectedLessonId) {
       return;
     }
-    await loadTestData(lessonId);
+    await loadTestData(selectedLessonId);
+  };
+
+  const handleLessonSelect = async (id: number) => {
+    setSelectedLessonId(id);
+    setShowLessonSelection(false);
+    await loadTestData(id);
   };
 
   const loadTestData = async (id: number) => {
-    const lessonData = await dbService.getLessonById(id);
-    const testQuestions = await dbService.getTestQuestionsByLessonId(id);
+    try {
+      const lessonData = await dbService.getLessonById(id);
+      const testQuestions = await dbService.getTestQuestionsByLessonId(id);
 
-    if (lessonData) {
-      setLesson(lessonData);
-      setQuestions(testQuestions);
+      if (lessonData) {
+        setLesson(lessonData);
+        setQuestions(testQuestions);
+        // Reset test state
+        setCurrentIndex(0);
+        setSelectedAnswer(null);
+        setAnswers({});
+        setShowResult(false);
+      }
+    } catch (error) {
+      console.error('Error loading test data:', error);
     }
   };
 
@@ -88,6 +124,70 @@ export default function TestScreen() {
     }, 2000);
   };
 
+  const getDifficultyColor = (difficulty: string) => {
+    switch (difficulty) {
+      case 'Beginner':
+        return { bg: '#E8F5E9', text: '#2E7D32' };
+      case 'Intermediate':
+        return { bg: '#FFF3E0', text: '#E65100' };
+      case 'Advanced':
+        return { bg: '#FFEBEE', text: '#C62828' };
+      default:
+        return { bg: '#E8F5E9', text: '#2E7D32' };
+    }
+  };
+
+  // Show lesson selection if no lesson is selected or user wants to change
+  if (showLessonSelection || !selectedLessonId) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <Text style={styles.appTitle}>English Master</Text>
+          <Text style={styles.subtitle}>Learn English with flashcards & tests</Text>
+        </View>
+
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Select a Lesson to Test</Text>
+          <Text style={styles.sectionSubtitle}>Choose a lesson to start your test</Text>
+        </View>
+
+        <FlatList
+          data={lessonsWithCount}
+          keyExtractor={(item) => item.id.toString()}
+          contentContainerStyle={styles.lessonsList}
+          renderItem={({ item }) => {
+            const difficultyColors = getDifficultyColor(item.difficulty);
+            return (
+              <TouchableOpacity
+                style={styles.lessonCard}
+                onPress={() => handleLessonSelect(item.id)}
+              >
+                <View style={styles.lessonCardHeader}>
+                  <View style={[styles.lessonIconContainer, { backgroundColor: item.iconColor + '20' }]}>
+                    <Text style={styles.lessonIcon}>{item.icon}</Text>
+                  </View>
+                  <View style={styles.lessonInfo}>
+                    <Text style={styles.lessonTitle}>{item.title}</Text>
+                    <Text style={styles.lessonCategory}>{item.category}</Text>
+                    <Text style={styles.cardCount}>{item.cardCount} flashcards</Text>
+                  </View>
+                  <View style={[styles.difficultyBadge, { backgroundColor: difficultyColors.bg }]}>
+                    <Text style={[styles.difficultyText, { color: difficultyColors.text }]}>
+                      {item.difficulty}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.lessonCardFooter}>
+                  <Ionicons name="arrow-forward" size={20} color="#0a7ea4" />
+                </View>
+              </TouchableOpacity>
+            );
+          }}
+        />
+      </View>
+    );
+  }
+
   if (!lesson || questions.length === 0) {
     return (
       <View style={styles.container}>
@@ -115,6 +215,15 @@ export default function TestScreen() {
         <View style={styles.testHeader}>
           <Text style={styles.testIcon}>{lesson.icon}</Text>
           <Text style={styles.testTitle}>{lesson.title} Test</Text>
+          <TouchableOpacity
+            style={styles.changeLessonButton}
+            onPress={() => {
+              setShowLessonSelection(true);
+              setSelectedLessonId(null);
+            }}
+          >
+            <Ionicons name="swap-horizontal" size={20} color="#0a7ea4" />
+          </TouchableOpacity>
         </View>
         <View style={styles.progressContainer}>
           <View style={styles.progressBar}>
@@ -300,6 +409,88 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  sectionHeader: {
+    paddingHorizontal: 20,
+    marginBottom: 16,
+    marginTop: 8,
+  },
+  sectionTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 4,
+  },
+  sectionSubtitle: {
+    fontSize: 14,
+    color: '#666',
+  },
+  lessonsList: {
+    paddingHorizontal: 20,
+    paddingBottom: 100,
+  },
+  lessonCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#f0f0f0',
+  },
+  lessonCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  lessonIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  lessonIcon: {
+    fontSize: 24,
+  },
+  lessonInfo: {
+    flex: 1,
+  },
+  lessonTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 4,
+  },
+  lessonCategory: {
+    fontSize: 14,
+    color: '#666',
+  },
+  cardCount: {
+    fontSize: 12,
+    color: '#999',
+    marginTop: 4,
+  },
+  difficultyBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  difficultyText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  lessonCardFooter: {
+    alignItems: 'flex-end',
+  },
+  changeLessonButton: {
+    padding: 8,
+    marginLeft: 12,
   },
 });
 
