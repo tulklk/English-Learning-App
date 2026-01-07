@@ -57,7 +57,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="lessons"
         options={{
-          title: 'Lessons',
+          title: 'Vocabularies',
           tabBarIcon: ({ color, focused }) => (
             <Ionicons 
               name={focused ? 'book' : 'book-outline'} 
@@ -68,12 +68,12 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="test"
+        name="grammar"
         options={{
-          title: 'Test',
+          title: 'Grammar',
           tabBarIcon: ({ color, focused }) => (
             <Ionicons 
-              name={focused ? 'school' : 'school-outline'} 
+              name={focused ? 'document-text' : 'document-text-outline'} 
               size={24} 
               color={color} 
             />

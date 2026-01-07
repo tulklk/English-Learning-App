@@ -4,19 +4,20 @@ import AnimatedProgressBar from '@/components/AnimatedProgressBar';
 import { dbService, Flashcard, Lesson } from '@/services/database';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
+import * as Speech from 'expo-speech';
 import React, { useEffect, useState } from 'react';
 import {
-    Alert,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import Animated, {
-    useSharedValue,
-    withSpring,
-    withTiming,
+  useSharedValue,
+  withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 
 export default function StudyScreen() {
@@ -242,8 +243,17 @@ export default function StudyScreen() {
   };
 
   const handlePronounce = () => {
-    // In a real app, you would use text-to-speech here
-    console.log('Pronouncing:', flashcards[currentIndex]?.word);
+    const currentWord = flashcards[currentIndex]?.word;
+    if (currentWord) {
+      // Stop any ongoing speech
+      Speech.stop();
+      // Speak the word with English (US) language
+      Speech.speak(currentWord, {
+        language: 'en-US',
+        pitch: 1.0,
+        rate: 0.9,
+      });
+    }
   };
 
   if (loading) {

@@ -15,6 +15,7 @@ interface AnimatedLessonCardProps {
   icon: string;
   cardCount: number;
   studiedCount?: number;
+  testResult?: { score: number; totalQuestions: number } | null;
   difficultyColors: { bg: string; text: string };
   onStudy: () => void;
   onTest: () => void;
@@ -29,6 +30,7 @@ export default function AnimatedLessonCard({
   icon,
   cardCount,
   studiedCount = 0,
+  testResult,
   difficultyColors,
   onStudy,
   onTest,
@@ -100,6 +102,25 @@ export default function AnimatedLessonCard({
             <Text style={styles.cardCount}>{cardCount} flashcards</Text>
             {studiedCount !== undefined && studiedCount > 0 && (
               <Text style={styles.studiedCount}>{studiedCount} studied</Text>
+            )}
+            {testResult && (
+              <View style={styles.testResultBadge}>
+                {testResult.score === testResult.totalQuestions ? (
+                  <View style={styles.testResultPerfect}>
+                    <Ionicons name="checkmark-circle" size={14} color="#4CAF50" />
+                    <Text style={styles.testResultTextPerfect}>
+                      Perfect: {testResult.score}/{testResult.totalQuestions}
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.testResultWithErrors}>
+                    <Ionicons name="alert-circle" size={14} color="#F44336" />
+                    <Text style={styles.testResultTextWithErrors}>
+                      {testResult.totalQuestions - testResult.score} wrong: {testResult.score}/{testResult.totalQuestions}
+                    </Text>
+                  </View>
+                )}
+              </View>
             )}
           </View>
         </View>
@@ -231,6 +252,39 @@ const styles = StyleSheet.create({
   testButtonText: {
     color: '#666',
     fontSize: 16,
+    fontWeight: '600',
+  },
+  testResultBadge: {
+    marginTop: 4,
+  },
+  testResultPerfect: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F5E9',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+    gap: 4,
+  },
+  testResultTextPerfect: {
+    fontSize: 10,
+    color: '#2E7D32',
+    fontWeight: '600',
+  },
+  testResultWithErrors: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFEBEE',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+    gap: 4,
+  },
+  testResultTextWithErrors: {
+    fontSize: 10,
+    color: '#C62828',
     fontWeight: '600',
   },
 });

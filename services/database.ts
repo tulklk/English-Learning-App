@@ -54,6 +54,32 @@ export interface StudySession {
   completedAt: string;
 }
 
+export interface GrammarRule {
+  id: number;
+  title: string;
+  description: string;
+  difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
+  examples: string[];
+  usage?: string;
+  createdAt: string;
+}
+
+export interface GrammarTestQuestion {
+  id: number;
+  ruleId: number;
+  question: string;
+  correctAnswer: string;
+  options: string;
+  explanation?: string;
+  order: number;
+}
+
+export interface StudiedGrammarRule {
+  id: number;
+  ruleId: number;
+  studiedAt: string;
+}
+
 class DatabaseService {
   private db: SQLite.SQLiteDatabase | null = null;
   private initialized: boolean = false;
@@ -206,6 +232,44 @@ class DatabaseService {
         FOREIGN KEY (flashcardId) REFERENCES flashcards(id),
         FOREIGN KEY (lessonId) REFERENCES lessons(id),
         UNIQUE(flashcardId)
+      );
+    `);
+
+    // Grammar rules table
+    await this.db.execAsync(`
+      CREATE TABLE IF NOT EXISTS grammar_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        examples TEXT NOT NULL,
+        usage TEXT,
+        createdAt TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    // Grammar test questions table
+    await this.db.execAsync(`
+      CREATE TABLE IF NOT EXISTS grammar_test_questions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ruleId INTEGER NOT NULL,
+        question TEXT NOT NULL,
+        correctAnswer TEXT NOT NULL,
+        options TEXT NOT NULL,
+        explanation TEXT,
+        \`order\` INTEGER NOT NULL,
+        FOREIGN KEY (ruleId) REFERENCES grammar_rules(id)
+      );
+    `);
+
+    // Studied grammar rules table
+    await this.db.execAsync(`
+      CREATE TABLE IF NOT EXISTS studied_grammar_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ruleId INTEGER NOT NULL,
+        studiedAt TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (ruleId) REFERENCES grammar_rules(id),
+        UNIQUE(ruleId)
       );
     `);
   }
@@ -2147,6 +2211,330 @@ class DatabaseService {
     
     // Generate test questions from studied flashcards
     return this.generateTestQuestions(studiedFlashcards);
+  }
+
+  // Grammar methods
+  async getAllGrammarRules(): Promise<GrammarRule[]> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    // Ensure grammar rules are seeded
+    await this.ensureGrammarRules();
+    
+    const rules = await this.db.getAllAsync<{ id: number; title: string; description: string; difficulty: string; examples: string; usage: string | null; createdAt: string }>(
+      'SELECT * FROM grammar_rules ORDER BY difficulty, id'
+    );
+    
+    return rules.map(rule => ({
+      ...rule,
+      difficulty: rule.difficulty as 'Beginner' | 'Intermediate' | 'Advanced',
+      examples: JSON.parse(rule.examples) as string[],
+      usage: rule.usage || undefined,
+    }));
+  }
+
+  async getGrammarRuleById(id: number): Promise<GrammarRule | null> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    const rule = await this.db.getFirstAsync<{ id: number; title: string; description: string; difficulty: string; examples: string; usage: string | null; createdAt: string }>(
+      'SELECT * FROM grammar_rules WHERE id = ?',
+      [id]
+    );
+    if (!rule) return null;
+    return {
+      ...rule,
+      difficulty: rule.difficulty as 'Beginner' | 'Intermediate' | 'Advanced',
+      examples: JSON.parse(rule.examples) as string[],
+      usage: rule.usage || undefined,
+    };
+  }
+
+  async markGrammarRuleAsStudied(ruleId: number): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    const existing = await this.db.getFirstAsync<{ id: number }>(
+      'SELECT id FROM studied_grammar_rules WHERE ruleId = ?',
+      [ruleId]
+    );
+    
+    if (!existing) {
+      await this.db.runAsync(
+        'INSERT INTO studied_grammar_rules (ruleId) VALUES (?)',
+        [ruleId]
+      );
+    }
+  }
+
+  async getStudiedGrammarRules(): Promise<StudiedGrammarRule[]> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    return await this.db.getAllAsync<StudiedGrammarRule>(
+      'SELECT * FROM studied_grammar_rules ORDER BY studiedAt DESC'
+    );
+  }
+
+  async getGrammarTestQuestions(ruleId?: number): Promise<(Omit<GrammarTestQuestion, 'id' | 'options'> & { options: string[] })[]> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    let query = 'SELECT * FROM grammar_test_questions';
+    const params: any[] = [];
+    
+    if (ruleId) {
+      query += ' WHERE ruleId = ?';
+      params.push(ruleId);
+    }
+    
+    query += ' ORDER BY `order`';
+    
+    const questions = await this.db.getAllAsync<{ id: number; ruleId: number; question: string; correctAnswer: string; options: string; explanation: string | null; order: number }>(
+      query,
+      params
+    );
+    
+    return questions.map(q => ({
+      ruleId: q.ruleId,
+      question: q.question,
+      correctAnswer: q.correctAnswer,
+      options: JSON.parse(q.options) as string[],
+      explanation: q.explanation || undefined,
+      order: q.order,
+    }));
+  }
+
+  async ensureGrammarRules(): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) return;
+
+    const existingRules = await this.db.getFirstAsync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM grammar_rules'
+    );
+    
+    if (!existingRules || existingRules.count === 0) {
+      console.log('Grammar rules not found, seeding them...');
+      await this.seedGrammarRules();
+    }
+  }
+
+  private async seedGrammarRules(): Promise<void> {
+    if (!this.db) return;
+
+    const grammarRules = [
+      // Beginner Rules
+      {
+        title: 'Present Simple',
+        description: 'Use the present simple to talk about habits, routines, and general truths.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I go to school every day.',
+          'She likes coffee.',
+          'The sun rises in the east.',
+        ],
+        usage: 'Subject + base verb (+ s/es for third person singular)',
+      },
+      {
+        title: 'Present Continuous',
+        description: 'Use the present continuous to talk about actions happening now or temporary situations.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I am studying English now.',
+          'She is reading a book.',
+          'They are playing football.',
+        ],
+        usage: 'Subject + am/is/are + verb + ing',
+      },
+      {
+        title: 'Past Simple',
+        description: 'Use the past simple to talk about completed actions in the past.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I went to the store yesterday.',
+          'She finished her homework.',
+          'They played tennis last week.',
+        ],
+        usage: 'Subject + past tense verb',
+      },
+      {
+        title: 'Future with Will',
+        description: 'Use "will" to talk about future predictions, promises, or spontaneous decisions.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I will help you tomorrow.',
+          'It will rain later.',
+          'She will call you soon.',
+        ],
+        usage: 'Subject + will + base verb',
+      },
+      {
+        title: 'Articles (a, an, the)',
+        description: 'Use "a/an" for indefinite nouns and "the" for definite nouns.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I need a pen. (any pen)',
+          'The pen is on the table. (specific pen)',
+          'She is an engineer.',
+        ],
+        usage: 'a/an + singular countable noun (first mention), the + noun (specific or known)',
+      },
+      // Intermediate Rules
+      {
+        title: 'Present Perfect',
+        description: 'Use the present perfect to talk about past actions with present relevance or unfinished time periods.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I have lived here for five years.',
+          'She has finished her work.',
+          'Have you ever been to Paris?',
+        ],
+        usage: 'Subject + have/has + past participle',
+      },
+      {
+        title: 'Past Perfect',
+        description: 'Use the past perfect to talk about an action that happened before another past action.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I had finished dinner when she arrived.',
+          'They had left before we got there.',
+          'She had studied English before moving to London.',
+        ],
+        usage: 'Subject + had + past participle',
+      },
+      {
+        title: 'Conditional Sentences (If clauses)',
+        description: 'Use conditional sentences to talk about hypothetical situations and their consequences.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'If it rains, I will stay home. (Type 1)',
+          'If I were rich, I would travel. (Type 2)',
+          'If I had studied harder, I would have passed. (Type 3)',
+        ],
+        usage: 'If + condition, result clause',
+      },
+      {
+        title: 'Passive Voice',
+        description: 'Use passive voice when the action is more important than the doer, or when the doer is unknown.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'The book was written by Shakespeare.',
+          'English is spoken worldwide.',
+          'The car was repaired yesterday.',
+        ],
+        usage: 'Subject + be + past participle (+ by + agent)',
+      },
+      {
+        title: 'Relative Clauses',
+        description: 'Use relative clauses to give more information about a noun.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'The man who lives next door is a doctor.',
+          'The book that I bought is interesting.',
+          'The city where I was born is beautiful.',
+        ],
+        usage: 'Noun + relative pronoun (who/which/that/where) + clause',
+      },
+      // Advanced Rules
+      {
+        title: 'Subjunctive Mood',
+        description: 'Use the subjunctive to express wishes, suggestions, or hypothetical situations.',
+        difficulty: 'Advanced' as const,
+        examples: [
+          'I suggest that he be present.',
+          'If I were you, I would go.',
+          'It is important that she arrive on time.',
+        ],
+        usage: 'Base form of verb (without -s) in certain structures',
+      },
+      {
+        title: 'Inversion',
+        description: 'Use inversion for emphasis, especially with negative adverbs or conditional sentences.',
+        difficulty: 'Advanced' as const,
+        examples: [
+          'Never have I seen such beauty.',
+          'Not only did she finish, but she also won.',
+          'Had I known, I would have come.',
+        ],
+        usage: 'Negative/conditional + auxiliary + subject + main verb',
+      },
+      {
+        title: 'Gerunds and Infinitives',
+        description: 'Some verbs are followed by gerunds (-ing), others by infinitives (to + verb).',
+        difficulty: 'Advanced' as const,
+        examples: [
+          'I enjoy reading books. (gerund)',
+          'I want to read books. (infinitive)',
+          'I stopped smoking. (gerund) vs I stopped to smoke. (infinitive)',
+        ],
+        usage: 'Verb + gerund/infinitive (depends on the verb)',
+      },
+    ];
+
+    for (const rule of grammarRules) {
+      const result = await this.db.runAsync(
+        `INSERT INTO grammar_rules (title, description, difficulty, examples, usage) VALUES (?, ?, ?, ?, ?)`,
+        [rule.title, rule.description, rule.difficulty, JSON.stringify(rule.examples), rule.usage || null]
+      );
+      const ruleId = result.lastInsertRowId;
+
+      // Generate test questions for this rule
+      const testQuestions = this.generateGrammarTestQuestions(rule, ruleId!);
+      for (const question of testQuestions) {
+        await this.db.runAsync(
+          `INSERT INTO grammar_test_questions (ruleId, question, correctAnswer, options, explanation, \`order\`) VALUES (?, ?, ?, ?, ?, ?)`,
+          [ruleId, question.question, question.correctAnswer, JSON.stringify(question.options), question.explanation || null, question.order]
+        );
+      }
+    }
+  }
+
+  private generateGrammarTestQuestions(rule: { title: string; description: string; examples: string[] }, ruleId: number): { question: string; correctAnswer: string; options: string[]; explanation?: string; order: number }[] {
+    const questions: { question: string; correctAnswer: string; options: string[]; explanation?: string; order: number }[] = [];
+    
+    // Generate questions based on rule title
+    if (rule.title === 'Present Simple') {
+      questions.push({
+        question: 'Choose the correct form: "She _____ to work every day."',
+        correctAnswer: 'goes',
+        options: ['go', 'goes', 'going', 'went'],
+        explanation: 'Third person singular takes -s or -es',
+        order: 1,
+      });
+    } else if (rule.title === 'Present Continuous') {
+      questions.push({
+        question: 'Choose the correct form: "They _____ football now."',
+        correctAnswer: 'are playing',
+        options: ['play', 'are playing', 'played', 'will play'],
+        explanation: 'Present continuous uses am/is/are + verb + ing',
+        order: 1,
+      });
+    } else if (rule.title === 'Present Perfect') {
+      questions.push({
+        question: 'Choose the correct form: "I _____ here for five years."',
+        correctAnswer: 'have lived',
+        options: ['live', 'lived', 'have lived', 'am living'],
+        explanation: 'Present perfect uses have/has + past participle',
+        order: 1,
+      });
+    } else if (rule.title === 'Passive Voice') {
+      questions.push({
+        question: 'Choose the correct passive form: "The book _____ by Shakespeare."',
+        correctAnswer: 'was written',
+        options: ['wrote', 'was written', 'is writing', 'has written'],
+        explanation: 'Passive voice uses be + past participle',
+        order: 1,
+      });
+    } else {
+      // Generic question
+      questions.push({
+        question: `Which sentence correctly uses ${rule.title}?`,
+        correctAnswer: rule.examples[0],
+        options: [rule.examples[0], rule.examples[1] || 'Example 2', 'Incorrect option 1', 'Incorrect option 2'],
+        explanation: rule.description,
+        order: 1,
+      });
+    }
+    
+    return questions;
   }
 }
 
