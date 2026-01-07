@@ -58,9 +58,11 @@ export interface GrammarRule {
   id: number;
   title: string;
   description: string;
+  descriptionVi?: string;
   difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
   examples: string[];
   usage?: string;
+  usageVi?: string;
   createdAt: string;
 }
 
@@ -241,9 +243,11 @@ class DatabaseService {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         title TEXT NOT NULL,
         description TEXT NOT NULL,
+        descriptionVi TEXT,
         difficulty TEXT NOT NULL,
         examples TEXT NOT NULL,
         usage TEXT,
+        usageVi TEXT,
         createdAt TEXT DEFAULT CURRENT_TIMESTAMP
       );
     `);
@@ -2221,7 +2225,7 @@ class DatabaseService {
     // Ensure grammar rules are seeded
     await this.ensureGrammarRules();
     
-    const rules = await this.db.getAllAsync<{ id: number; title: string; description: string; difficulty: string; examples: string; usage: string | null; createdAt: string }>(
+    const rules = await this.db.getAllAsync<{ id: number; title: string; description: string; descriptionVi: string | null; difficulty: string; examples: string; usage: string | null; usageVi: string | null; createdAt: string }>(
       'SELECT * FROM grammar_rules ORDER BY difficulty, id'
     );
     
@@ -2230,13 +2234,15 @@ class DatabaseService {
       difficulty: rule.difficulty as 'Beginner' | 'Intermediate' | 'Advanced',
       examples: JSON.parse(rule.examples) as string[],
       usage: rule.usage || undefined,
+      descriptionVi: rule.descriptionVi || undefined,
+      usageVi: rule.usageVi || undefined,
     }));
   }
 
   async getGrammarRuleById(id: number): Promise<GrammarRule | null> {
     await this.ensureInitialized();
     if (!this.db) throw new Error('Database not initialized');
-    const rule = await this.db.getFirstAsync<{ id: number; title: string; description: string; difficulty: string; examples: string; usage: string | null; createdAt: string }>(
+    const rule = await this.db.getFirstAsync<{ id: number; title: string; description: string; descriptionVi: string | null; difficulty: string; examples: string; usage: string | null; usageVi: string | null; createdAt: string }>(
       'SELECT * FROM grammar_rules WHERE id = ?',
       [id]
     );
@@ -2246,6 +2252,8 @@ class DatabaseService {
       difficulty: rule.difficulty as 'Beginner' | 'Intermediate' | 'Advanced',
       examples: JSON.parse(rule.examples) as string[],
       usage: rule.usage || undefined,
+      descriptionVi: rule.descriptionVi || undefined,
+      usageVi: rule.usageVi || undefined,
     };
   }
 
@@ -2307,6 +2315,23 @@ class DatabaseService {
     await this.ensureInitialized();
     if (!this.db) return;
 
+    // Check if descriptionVi column exists, if not, add it
+    try {
+      await this.db.execAsync(`
+        ALTER TABLE grammar_rules ADD COLUMN descriptionVi TEXT;
+      `);
+    } catch (error) {
+      // Column might already exist, ignore error
+    }
+
+    try {
+      await this.db.execAsync(`
+        ALTER TABLE grammar_rules ADD COLUMN usageVi TEXT;
+      `);
+    } catch (error) {
+      // Column might already exist, ignore error
+    }
+
     const existingRules = await this.db.getFirstAsync<{ count: number }>(
       'SELECT COUNT(*) as count FROM grammar_rules'
     );
@@ -2314,6 +2339,36 @@ class DatabaseService {
     if (!existingRules || existingRules.count === 0) {
       console.log('Grammar rules not found, seeding them...');
       await this.seedGrammarRules();
+    } else {
+      // Check and update questions for existing rules that have less than 3 questions
+      console.log('Checking and updating grammar test questions...');
+      const allRules = await this.db.getAllAsync<{ id: number; title: string; description: string; examples: string }>(
+        'SELECT id, title, description, examples FROM grammar_rules'
+      );
+      
+      for (const rule of allRules) {
+        const questionCount = await this.db.getFirstAsync<{ count: number }>(
+          'SELECT COUNT(*) as count FROM grammar_test_questions WHERE ruleId = ?',
+          [rule.id]
+        );
+        
+        if (!questionCount || questionCount.count < 100) {
+          // Delete old questions and regenerate to have 100 questions per rule
+          await this.db.runAsync('DELETE FROM grammar_test_questions WHERE ruleId = ?', [rule.id]);
+          const examples = JSON.parse(rule.examples) as string[];
+          const testQuestions = this.generateGrammarTestQuestions(
+            { title: rule.title, description: rule.description, examples },
+            rule.id
+          );
+          for (const question of testQuestions) {
+            await this.db.runAsync(
+              `INSERT INTO grammar_test_questions (ruleId, question, correctAnswer, options, explanation, \`order\`) VALUES (?, ?, ?, ?, ?, ?)`,
+              [rule.id, question.question, question.correctAnswer, JSON.stringify(question.options), question.explanation || null, question.order]
+            );
+          }
+          console.log(`Generated ${testQuestions.length} questions for rule: ${rule.title}`);
+        }
+      }
     }
   }
 
@@ -2321,10 +2376,11 @@ class DatabaseService {
     if (!this.db) return;
 
     const grammarRules = [
-      // Beginner Rules
+      // 1. 12 THÌ CƠ BẢN - PRESENT TENSES
       {
         title: 'Present Simple',
         description: 'Use the present simple to talk about habits, routines, and general truths.',
+        descriptionVi: 'Sử dụng thì hiện tại đơn để nói về thói quen, thói quen hàng ngày và sự thật chung.',
         difficulty: 'Beginner' as const,
         examples: [
           'I go to school every day.',
@@ -2332,10 +2388,12 @@ class DatabaseService {
           'The sun rises in the east.',
         ],
         usage: 'Subject + base verb (+ s/es for third person singular)',
+        usageVi: 'Chủ ngữ + động từ nguyên mẫu (+ s/es cho ngôi thứ ba số ít)',
       },
       {
         title: 'Present Continuous',
         description: 'Use the present continuous to talk about actions happening now or temporary situations.',
+        descriptionVi: 'Sử dụng thì hiện tại tiếp diễn để nói về hành động đang xảy ra ngay bây giờ hoặc tình huống tạm thời.',
         difficulty: 'Beginner' as const,
         examples: [
           'I am studying English now.',
@@ -2343,10 +2401,39 @@ class DatabaseService {
           'They are playing football.',
         ],
         usage: 'Subject + am/is/are + verb + ing',
+        usageVi: 'Chủ ngữ + am/is/are + động từ + ing',
       },
+      {
+        title: 'Present Perfect',
+        description: 'Use the present perfect to talk about past actions with present relevance or unfinished time periods.',
+        descriptionVi: 'Sử dụng thì hiện tại hoàn thành để nói về hành động trong quá khứ có liên quan đến hiện tại hoặc khoảng thời gian chưa kết thúc.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I have lived here for five years.',
+          'She has finished her work.',
+          'Have you ever been to Paris?',
+        ],
+        usage: 'Subject + have/has + past participle',
+        usageVi: 'Chủ ngữ + have/has + quá khứ phân từ',
+      },
+      {
+        title: 'Present Perfect Continuous',
+        description: 'Use the present perfect continuous to talk about actions that started in the past and continue to the present.',
+        descriptionVi: 'Sử dụng thì hiện tại hoàn thành tiếp diễn để nói về hành động bắt đầu trong quá khứ và tiếp tục đến hiện tại.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I have been studying for three hours.',
+          'She has been working here since 2020.',
+          'They have been waiting for the bus.',
+        ],
+        usage: 'Subject + have/has + been + verb + ing',
+        usageVi: 'Chủ ngữ + have/has + been + động từ + ing',
+      },
+      // PAST TENSES
       {
         title: 'Past Simple',
         description: 'Use the past simple to talk about completed actions in the past.',
+        descriptionVi: 'Sử dụng thì quá khứ đơn để nói về hành động đã hoàn thành trong quá khứ.',
         difficulty: 'Beginner' as const,
         examples: [
           'I went to the store yesterday.',
@@ -2354,10 +2441,52 @@ class DatabaseService {
           'They played tennis last week.',
         ],
         usage: 'Subject + past tense verb',
+        usageVi: 'Chủ ngữ + động từ quá khứ',
       },
+      {
+        title: 'Past Continuous',
+        description: 'Use the past continuous to talk about actions that were in progress at a specific time in the past.',
+        descriptionVi: 'Sử dụng thì quá khứ tiếp diễn để nói về hành động đang diễn ra tại một thời điểm cụ thể trong quá khứ.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I was studying when you called.',
+          'She was reading a book at 8 PM.',
+          'They were playing football yesterday.',
+        ],
+        usage: 'Subject + was/were + verb + ing',
+        usageVi: 'Chủ ngữ + was/were + động từ + ing',
+      },
+      {
+        title: 'Past Perfect',
+        description: 'Use the past perfect to talk about an action that happened before another past action.',
+        descriptionVi: 'Sử dụng thì quá khứ hoàn thành để nói về hành động xảy ra trước một hành động quá khứ khác.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I had finished dinner when she arrived.',
+          'They had left before we got there.',
+          'She had studied English before moving to London.',
+        ],
+        usage: 'Subject + had + past participle',
+        usageVi: 'Chủ ngữ + had + quá khứ phân từ',
+      },
+      {
+        title: 'Past Perfect Continuous',
+        description: 'Use the past perfect continuous to talk about actions that were ongoing before another past action.',
+        descriptionVi: 'Sử dụng thì quá khứ hoàn thành tiếp diễn để nói về hành động đang diễn ra trước một hành động quá khứ khác.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I had been studying for two hours when she arrived.',
+          'They had been waiting for an hour before the bus came.',
+          'She had been working there for five years.',
+        ],
+        usage: 'Subject + had + been + verb + ing',
+        usageVi: 'Chủ ngữ + had + been + động từ + ing',
+      },
+      // FUTURE TENSES
       {
         title: 'Future with Will',
         description: 'Use "will" to talk about future predictions, promises, or spontaneous decisions.',
+        descriptionVi: 'Sử dụng "will" để nói về dự đoán tương lai, lời hứa hoặc quyết định tự phát.',
         difficulty: 'Beginner' as const,
         examples: [
           'I will help you tomorrow.',
@@ -2365,10 +2494,138 @@ class DatabaseService {
           'She will call you soon.',
         ],
         usage: 'Subject + will + base verb',
+        usageVi: 'Chủ ngữ + will + động từ nguyên mẫu',
       },
       {
-        title: 'Articles (a, an, the)',
-        description: 'Use "a/an" for indefinite nouns and "the" for definite nouns.',
+        title: 'Future with Going to',
+        description: 'Use "going to" to talk about future plans or intentions.',
+        descriptionVi: 'Sử dụng "going to" để nói về kế hoạch hoặc ý định trong tương lai.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I am going to study English next year.',
+          'She is going to visit Paris.',
+          'They are going to buy a new car.',
+        ],
+        usage: 'Subject + am/is/are + going to + base verb',
+        usageVi: 'Chủ ngữ + am/is/are + going to + động từ nguyên mẫu',
+      },
+      {
+        title: 'Future Continuous',
+        description: 'Use the future continuous to talk about actions that will be in progress at a specific time in the future.',
+        descriptionVi: 'Sử dụng thì tương lai tiếp diễn để nói về hành động sẽ đang diễn ra tại một thời điểm cụ thể trong tương lai.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I will be studying at 8 PM tomorrow.',
+          'She will be working when you arrive.',
+          'They will be traveling next week.',
+        ],
+        usage: 'Subject + will + be + verb + ing',
+        usageVi: 'Chủ ngữ + will + be + động từ + ing',
+      },
+      {
+        title: 'Future Perfect',
+        description: 'Use the future perfect to talk about actions that will be completed before a specific time in the future.',
+        descriptionVi: 'Sử dụng thì tương lai hoàn thành để nói về hành động sẽ được hoàn thành trước một thời điểm cụ thể trong tương lai.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I will have finished my homework by 8 PM.',
+          'She will have graduated by next year.',
+          'They will have arrived by the time we leave.',
+        ],
+        usage: 'Subject + will + have + past participle',
+        usageVi: 'Chủ ngữ + will + have + quá khứ phân từ',
+      },
+      // 2. LOẠI TỪ - PARTS OF SPEECH
+      {
+        title: 'Pronouns (Đại từ)',
+        description: 'Pronouns replace nouns to avoid repetition. Types include personal, possessive, reflexive, and relative pronouns.',
+        descriptionVi: 'Đại từ thay thế danh từ để tránh lặp lại. Các loại bao gồm đại từ nhân xưng, sở hữu, phản thân và quan hệ.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I, you, he, she, it, we, they (personal)',
+          'This is my book. It is mine. (possessive)',
+          'I hurt myself. (reflexive)',
+        ],
+        usage: 'Pronouns replace nouns: subject pronouns (I, you, he), object pronouns (me, you, him), possessive pronouns (mine, yours)',
+        usageVi: 'Đại từ thay thế danh từ: đại từ chủ ngữ (I, you, he), đại từ tân ngữ (me, you, him), đại từ sở hữu (mine, yours)',
+      },
+      {
+        title: 'Nouns (Danh từ)',
+        description: 'Nouns are words that name people, places, things, or ideas. They can be countable or uncountable, singular or plural.',
+        descriptionVi: 'Danh từ là từ chỉ tên người, địa điểm, vật hoặc ý tưởng. Chúng có thể đếm được hoặc không đếm được, số ít hoặc số nhiều.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'book (countable), water (uncountable)',
+          'one book, two books (singular/plural)',
+          'The teacher is kind. (common noun)',
+        ],
+        usage: 'Countable nouns: a/an + singular, plural form. Uncountable nouns: no article or "some"',
+        usageVi: 'Danh từ đếm được: a/an + số ít, dạng số nhiều. Danh từ không đếm được: không có mạo từ hoặc "some"',
+      },
+      {
+        title: 'Adjectives (Tính từ)',
+        description: 'Adjectives describe or modify nouns. They can be used before nouns or after linking verbs.',
+        descriptionVi: 'Tính từ mô tả hoặc bổ nghĩa cho danh từ. Chúng có thể được dùng trước danh từ hoặc sau động từ nối.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'a beautiful flower',
+          'The flower is beautiful.',
+          'She is very intelligent.',
+        ],
+        usage: 'Adjective + noun, or be + adjective. Comparative: -er/more, Superlative: -est/most',
+        usageVi: 'Tính từ + danh từ, hoặc be + tính từ. So sánh hơn: -er/more, So sánh nhất: -est/most',
+      },
+      {
+        title: 'Verbs (Động từ)',
+        description: 'Verbs express actions, states, or occurrences. They can be regular or irregular, transitive or intransitive.',
+        descriptionVi: 'Động từ diễn đạt hành động, trạng thái hoặc sự việc. Chúng có thể là động từ có quy tắc hoặc bất quy tắc, ngoại động từ hoặc nội động từ.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I play football. (action verb)',
+          'She is happy. (linking verb)',
+          'They have finished. (auxiliary verb)',
+        ],
+        usage: 'Subject + verb + object. Verbs change form based on tense, person, and number',
+        usageVi: 'Chủ ngữ + động từ + tân ngữ. Động từ thay đổi dạng theo thì, ngôi và số',
+      },
+      {
+        title: 'Adverbs (Trạng từ)',
+        description: 'Adverbs modify verbs, adjectives, or other adverbs. They often end in -ly and answer questions like how, when, where.',
+        descriptionVi: 'Trạng từ bổ nghĩa cho động từ, tính từ hoặc trạng từ khác. Chúng thường kết thúc bằng -ly và trả lời câu hỏi như thế nào, khi nào, ở đâu.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'She speaks English fluently.',
+          'He runs very quickly.',
+          'They arrived yesterday.',
+        ],
+        usage: 'Adverb + verb, or adverb + adjective. Many adverbs end in -ly',
+        usageVi: 'Trạng từ + động từ, hoặc trạng từ + tính từ. Nhiều trạng từ kết thúc bằng -ly',
+      },
+      {
+        title: 'Quantifiers (Lượng từ)',
+        description: 'Quantifiers indicate quantity. They include words like some, any, many, much, few, little, a lot of.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I have some books. (countable)',
+          'There is much water. (uncountable)',
+          'She has a lot of friends.',
+        ],
+        usage: 'Some/any with countable/uncountable. Many/few with countable. Much/little with uncountable',
+      },
+      {
+        title: 'Prepositions (Giới từ)',
+        description: 'Prepositions show relationships between nouns/pronouns and other words. Common prepositions: in, on, at, by, for, with.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'The book is on the table.',
+          'She lives in London.',
+          'I will meet you at 3 PM.',
+        ],
+        usage: 'Preposition + noun/pronoun. In (places, months), on (days, surfaces), at (time, specific places)',
+      },
+      {
+        title: 'Articles (Mạo từ)',
+        description: 'Articles (a, an, the) are used before nouns. "A/an" is indefinite, "the" is definite.',
         difficulty: 'Beginner' as const,
         examples: [
           'I need a pen. (any pen)',
@@ -2377,65 +2634,64 @@ class DatabaseService {
         ],
         usage: 'a/an + singular countable noun (first mention), the + noun (specific or known)',
       },
-      // Intermediate Rules
       {
-        title: 'Present Perfect',
-        description: 'Use the present perfect to talk about past actions with present relevance or unfinished time periods.',
+        title: 'Conjunctions (Liên từ)',
+        description: 'Conjunctions connect words, phrases, or clauses. Coordinating (and, but, or) and subordinating (because, although, if).',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I like coffee and tea.',
+          'She is tired but happy.',
+          'I will go if it rains.',
+        ],
+        usage: 'Coordinating: and, but, or, so. Subordinating: because, although, if, when, while',
+      },
+      // 3. CẤU TRÚC CÂU - SENTENCE STRUCTURES
+      {
+        title: 'Comparative Sentences (Câu so sánh)',
+        description: 'Use comparatives to compare two things. Use superlatives to compare three or more things.',
         difficulty: 'Intermediate' as const,
         examples: [
-          'I have lived here for five years.',
-          'She has finished her work.',
-          'Have you ever been to Paris?',
+          'She is taller than me. (comparative)',
+          'This is the tallest building. (superlative)',
+          'English is more difficult than math. (comparative with more)',
         ],
-        usage: 'Subject + have/has + past participle',
+        usage: 'Comparative: -er than / more + adj + than. Superlative: the -est / the most + adj',
       },
       {
-        title: 'Past Perfect',
-        description: 'Use the past perfect to talk about an action that happened before another past action.',
-        difficulty: 'Intermediate' as const,
-        examples: [
-          'I had finished dinner when she arrived.',
-          'They had left before we got there.',
-          'She had studied English before moving to London.',
-        ],
-        usage: 'Subject + had + past participle',
-      },
-      {
-        title: 'Conditional Sentences (If clauses)',
-        description: 'Use conditional sentences to talk about hypothetical situations and their consequences.',
+        title: 'Conditional Sentences (Câu điều kiện)',
+        description: 'Use conditional sentences to talk about hypothetical situations and their consequences. Type 1 (real), Type 2 (unreal present), Type 3 (unreal past).',
         difficulty: 'Intermediate' as const,
         examples: [
           'If it rains, I will stay home. (Type 1)',
           'If I were rich, I would travel. (Type 2)',
           'If I had studied harder, I would have passed. (Type 3)',
         ],
-        usage: 'If + condition, result clause',
+        usage: 'If + condition, result clause. Type 1: If + present, will. Type 2: If + past, would. Type 3: If + past perfect, would have',
       },
       {
-        title: 'Passive Voice',
+        title: 'Wish Clauses (Câu ước với wish)',
+        description: 'Use "wish" to express desires or regrets about present or past situations.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I wish I were rich. (present wish)',
+          'I wish I had studied harder. (past regret)',
+          'I wish you would come. (future wish)',
+        ],
+        usage: 'Wish + past (present wish), wish + past perfect (past regret), wish + would (future wish)',
+      },
+      {
+        title: 'Active and Passive Voice (Câu chủ động/bị động)',
         description: 'Use passive voice when the action is more important than the doer, or when the doer is unknown.',
         difficulty: 'Intermediate' as const,
         examples: [
-          'The book was written by Shakespeare.',
-          'English is spoken worldwide.',
-          'The car was repaired yesterday.',
+          'The book was written by Shakespeare. (passive)',
+          'Shakespeare wrote the book. (active)',
+          'English is spoken worldwide. (passive)',
         ],
-        usage: 'Subject + be + past participle (+ by + agent)',
+        usage: 'Active: Subject + verb + object. Passive: Subject + be + past participle (+ by + agent)',
       },
       {
-        title: 'Relative Clauses',
-        description: 'Use relative clauses to give more information about a noun.',
-        difficulty: 'Intermediate' as const,
-        examples: [
-          'The man who lives next door is a doctor.',
-          'The book that I bought is interesting.',
-          'The city where I was born is beautiful.',
-        ],
-        usage: 'Noun + relative pronoun (who/which/that/where) + clause',
-      },
-      // Advanced Rules
-      {
-        title: 'Subjunctive Mood',
+        title: 'Subjunctive Mood (Câu giả định)',
         description: 'Use the subjunctive to express wishes, suggestions, or hypothetical situations.',
         difficulty: 'Advanced' as const,
         examples: [
@@ -2443,98 +2699,1521 @@ class DatabaseService {
           'If I were you, I would go.',
           'It is important that she arrive on time.',
         ],
-        usage: 'Base form of verb (without -s) in certain structures',
+        usage: 'Base form of verb (without -s) in certain structures: suggest that, important that, if I were',
       },
       {
-        title: 'Inversion',
-        description: 'Use inversion for emphasis, especially with negative adverbs or conditional sentences.',
+        title: 'Imperative Sentences (Câu mệnh lệnh)',
+        description: 'Use imperative sentences to give commands, instructions, or make requests.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'Close the door, please.',
+          'Don\'t smoke here.',
+          'Let\'s go to the park.',
+        ],
+        usage: 'Base verb (no subject). Negative: Don\'t + base verb. Polite: Please + imperative',
+      },
+      {
+        title: 'Direct and Indirect Speech (Câu trực tiếp, câu gián tiếp)',
+        description: 'Direct speech quotes exact words. Indirect speech reports what someone said without quoting exactly.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'She said, "I am tired." (direct)',
+          'She said that she was tired. (indirect)',
+          'He asked, "Where are you going?" (direct)',
+        ],
+        usage: 'Indirect: reporting verb + that + reported clause. Tense changes: present → past, will → would',
+      },
+      {
+        title: 'Relative Clauses (Mệnh đề quan hệ)',
+        description: 'Use relative clauses to give more information about a noun. Use who/which/that/where/whose.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'The man who lives next door is a doctor.',
+          'The book that I bought is interesting.',
+          'The city where I was born is beautiful.',
+        ],
+        usage: 'Noun + relative pronoun (who/which/that/where/whose) + clause. Who (people), which (things), where (places)',
+      },
+      // 4. CÁC DẠNG CÂU HỎI - QUESTION TYPES
+      {
+        title: 'Wh-words (Các từ để hỏi)',
+        description: 'Wh-words (what, who, where, when, why, how) are used to ask questions about specific information.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'What is your name?',
+          'Who is that person?',
+          'Where do you live?',
+          'When did you arrive?',
+          'Why are you late?',
+          'How are you?',
+        ],
+        usage: 'Wh-word + auxiliary + subject + main verb? What (thing), who (person), where (place), when (time), why (reason), how (manner)',
+      },
+      {
+        title: 'Wh-questions (Câu hỏi dùng từ để hỏi)',
+        description: 'Wh-questions begin with wh-words and ask for specific information. The word order changes from statements.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'What do you want?',
+          'Where are you going?',
+          'How did you do that?',
+        ],
+        usage: 'Wh-word + auxiliary verb + subject + main verb?',
+      },
+      {
+        title: 'Yes/No Questions',
+        description: 'Yes/No questions can be answered with yes or no. They begin with auxiliary verbs (be, do, have, will, etc.).',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'Are you tired?',
+          'Do you like coffee?',
+          'Have you finished?',
+          'Will you come?',
+        ],
+        usage: 'Auxiliary verb + subject + main verb?',
+      },
+      {
+        title: 'Choice Questions (Câu hỏi lựa chọn)',
+        description: 'Choice questions offer two or more options. They use "or" to connect the choices.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'Do you want coffee or tea?',
+          'Are you going by car or by bus?',
+          'Would you like pizza or pasta?',
+        ],
+        usage: 'Question + option 1 + or + option 2?',
+      },
+      {
+        title: 'Tag Questions (Câu hỏi đuôi)',
+        description: 'Tag questions are short questions added to the end of statements to confirm or check information.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'You like coffee, don\'t you?',
+          'She is a teacher, isn\'t she?',
+          'They won\'t come, will they?',
+        ],
+        usage: 'Statement, + opposite auxiliary + pronoun? Positive statement → negative tag, negative statement → positive tag',
+      },
+      // 5. CẤU TRÚC NGỮ PHÁP - GRAMMAR STRUCTURES
+      {
+        title: 'Enough Structure',
+        description: 'Use "enough" to indicate sufficient quantity. "Enough" comes before nouns but after adjectives/adverbs.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I have enough money.',
+          'She is old enough to drive.',
+          'He runs fast enough.',
+        ],
+        usage: 'Enough + noun, adjective/adverb + enough (+ to + verb)',
+      },
+      {
+        title: 'Suggest Structure',
+        description: 'Use "suggest" to propose an idea or plan. It can be followed by a noun, gerund, or that-clause.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I suggest going to the park.',
+          'I suggest that we go to the park.',
+          'She suggested a new plan.',
+        ],
+        usage: 'Suggest + noun/gerund/that + clause (subjunctive: that + subject + base verb)',
+      },
+      {
+        title: 'Hope Structure',
+        description: 'Use "hope" to express wishes or expectations about the future. It is followed by present or future tense.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I hope you are well.',
+          'I hope to see you soon.',
+          'I hope that it will rain.',
+        ],
+        usage: 'Hope + (that) + present/future tense, or hope + to + verb',
+      },
+      {
+        title: 'Used to Structure',
+        description: 'Use "used to" to talk about past habits or states that no longer exist.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I used to smoke, but I quit.',
+          'She used to live in Paris.',
+          'They used to play tennis every week.',
+        ],
+        usage: 'Subject + used to + base verb (past habit/state). Negative: didn\'t use to. Question: Did + subject + use to?',
+      },
+      {
+        title: 'Mind Structure',
+        description: 'Use "mind" to ask for permission or express objections. It is followed by a gerund.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'Do you mind opening the window?',
+          'Would you mind if I smoke?',
+          'I don\'t mind waiting.',
+        ],
+        usage: 'Do/Would you mind + gerund? or Do/Would you mind if + clause?',
+      },
+      {
+        title: 'Would you like Structure',
+        description: 'Use "would you like" to make polite offers or invitations. It is more polite than "do you want".',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'Would you like some coffee?',
+          'Would you like to go with me?',
+          'I would like a sandwich, please.',
+        ],
+        usage: 'Would you like + noun? or Would you like + to + verb?',
+      },
+      {
+        title: 'As if and As though',
+        description: 'Use "as if" and "as though" to describe how something appears or seems. They are followed by past tense for unreal situations.',
         difficulty: 'Advanced' as const,
         examples: [
-          'Never have I seen such beauty.',
+          'She looks as if she were tired.',
+          'He acts as though he knew everything.',
+          'It seems as if it were going to rain.',
+        ],
+        usage: 'Subject + verb + as if/as though + past tense (unreal) or present tense (possible)',
+      },
+      {
+        title: 'Although Structure',
+        description: 'Use "although" (or "though") to introduce a contrast. It means "in spite of the fact that".',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'Although it was raining, we went out.',
+          'She is happy although she is poor.',
+          'Although tired, he continued working.',
+        ],
+        usage: 'Although + clause, main clause. Can be at the beginning or middle of the sentence',
+      },
+      {
+        title: 'In spite of Structure',
+        description: 'Use "in spite of" to express contrast. It is followed by a noun or gerund, not a clause.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'In spite of the rain, we went out.',
+          'She succeeded in spite of difficulties.',
+          'In spite of being tired, he continued.',
+        ],
+        usage: 'In spite of + noun/gerund, main clause. Similar to "despite"',
+      },
+      {
+        title: 'Because of Structure',
+        description: 'Use "because of" to give a reason. It is followed by a noun or gerund, not a clause.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'We stayed home because of the rain.',
+          'She was late because of traffic.',
+          'Because of his help, I succeeded.',
+        ],
+        usage: 'Because of + noun/gerund. Different from "because" which is followed by a clause',
+      },
+      {
+        title: 'So, Such, Too Structure',
+        description: '"So" and "such" express degree. "Too" means "more than necessary".',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'She is so beautiful.',
+          'It is such a nice day.',
+          'This coffee is too hot.',
+          'I am too tired to go.',
+        ],
+        usage: 'So + adjective/adverb. Such + (a/an) + adjective + noun. Too + adjective/adverb (+ to + verb)',
+      },
+      {
+        title: 'As Well as Structure',
+        description: 'Use "as well as" to add information, similar to "and". The verb agrees with the first subject.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'She speaks English as well as French.',
+          'He, as well as his friends, is coming.',
+          'I like coffee as well as tea.',
+        ],
+        usage: 'Subject 1 + verb + as well as + subject 2. Verb agrees with subject 1',
+      },
+      {
+        title: 'Not Only... But Also Structure',
+        description: 'Use "not only... but also" to add emphasis when listing two things. It can be used with various structures.',
+        difficulty: 'Advanced' as const,
+        examples: [
+          'She not only sings but also dances.',
           'Not only did she finish, but she also won.',
-          'Had I known, I would have come.',
+          'He is not only rich but also kind.',
         ],
-        usage: 'Negative/conditional + auxiliary + subject + main verb',
+        usage: 'Not only + clause/adj/noun, but also + clause/adj/noun. Inversion possible: Not only + auxiliary + subject + verb',
       },
       {
-        title: 'Gerunds and Infinitives',
-        description: 'Some verbs are followed by gerunds (-ing), others by infinitives (to + verb).',
+        title: 'Would rather Structure',
+        description: 'Use "would rather" to express preference. It is followed by a base verb or a clause with past tense.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I would rather stay home.',
+          'I would rather you came tomorrow.',
+          'Would you rather go or stay?',
+        ],
+        usage: 'Would rather + base verb (own preference), would rather + subject + past tense (other\'s preference)',
+      },
+      {
+        title: 'Prefer Structure',
+        description: 'Use "prefer" to express preference. It can be followed by a noun, gerund, or infinitive.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I prefer coffee to tea.',
+          'She prefers reading to watching TV.',
+          'I prefer to go by car.',
+        ],
+        usage: 'Prefer + noun/gerund + to + noun/gerund, or prefer + to + verb',
+      },
+      {
+        title: 'Refuse Structure',
+        description: 'Use "refuse" to indicate unwillingness to do something. It is followed by a noun or infinitive.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'She refused the offer.',
+          'He refused to help me.',
+          'They refused to answer.',
+        ],
+        usage: 'Refuse + noun, or refuse + to + verb',
+      },
+      {
+        title: 'Let Structure',
+        description: 'Use "let" to give permission or allow something. It is followed by object + base verb.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'Let me help you.',
+          'She let him go.',
+          'They won\'t let us enter.',
+        ],
+        usage: 'Let + object + base verb (no "to")',
+      },
+      {
+        title: 'Let\'s Structure',
+        description: 'Use "let\'s" (let us) to make suggestions or proposals to do something together.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'Let\'s go to the park.',
+          'Let\'s have lunch together.',
+          'Let\'s not argue.',
+        ],
+        usage: 'Let\'s + base verb. Negative: Let\'s not + base verb',
+      },
+      {
+        title: 'Difficult Structure',
+        description: 'Use "difficult" with "it is" or "find" structure. Followed by infinitive or for + object + infinitive.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'It is difficult to learn English.',
+          'I find it difficult to understand.',
+          'It is difficult for me to speak.',
+        ],
+        usage: 'It is difficult + to + verb, or find it difficult + to + verb, or it is difficult for + object + to + verb',
+      },
+      {
+        title: 'Promise Structure',
+        description: 'Use "promise" to make a commitment. It is followed by a noun, infinitive, or that-clause.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I promise to help you.',
+          'She promised that she would come.',
+          'He made a promise.',
+        ],
+        usage: 'Promise + to + verb, or promise + (that) + clause, or promise + noun',
+      },
+      {
+        title: 'Avoid Structure',
+        description: 'Use "avoid" to prevent something from happening. It is followed by a noun or gerund.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I avoid smoking.',
+          'She avoids crowded places.',
+          'They try to avoid mistakes.',
+        ],
+        usage: 'Avoid + noun/gerund (not infinitive)',
+      },
+      {
+        title: 'Advise Structure',
+        description: 'Use "advise" to give recommendations. It can be followed by a noun, gerund, infinitive, or that-clause.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I advise you to study harder.',
+          'She advised leaving early.',
+          'He advised that we should go.',
+        ],
+        usage: 'Advise + object + to + verb, or advise + gerund, or advise + (that) + clause',
+      },
+      {
+        title: 'After Structure',
+        description: 'Use "after" as a preposition or conjunction to indicate time sequence.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'After dinner, we watched TV.',
+          'She arrived after I left.',
+          'After finishing work, he went home.',
+        ],
+        usage: 'After + noun/gerund/clause. Can be at the beginning or middle of sentence',
+      },
+      {
+        title: 'Asked Structure',
+        description: 'Use "asked" to report questions or requests. It is followed by object + question word or infinitive.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'She asked me a question.',
+          'He asked where I was going.',
+          'I asked him to help me.',
+        ],
+        usage: 'Ask + object + question, or ask + object + to + verb, or ask + question word + clause',
+      },
+      {
+        title: 'Enjoy Structure',
+        description: 'Use "enjoy" to express pleasure. It is always followed by a noun or gerund, never infinitive.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I enjoy reading books.',
+          'She enjoys music.',
+          'They enjoy playing football.',
+        ],
+        usage: 'Enjoy + noun/gerund (not infinitive)',
+      },
+      {
+        title: 'Must Structure',
+        description: 'Use "must" to express obligation, necessity, or strong probability. It has no past form.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'You must study hard.',
+          'She must be tired.',
+          'I must go now.',
+        ],
+        usage: 'Must + base verb. Must not = prohibition. For past: had to',
+      },
+      {
+        title: 'As much as Structure',
+        description: 'Use "as much as" to compare quantities or express equality in amount.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I love you as much as he does.',
+          'She earns as much as her brother.',
+          'I don\'t have as much money as you.',
+        ],
+        usage: 'As much + uncountable noun + as, or verb + as much as',
+      },
+      {
+        title: 'When, While Structure',
+        description: 'Use "when" and "while" to talk about time. "When" is for specific times, "while" is for simultaneous actions.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'When I arrived, she was cooking.',
+          'While I was studying, he was sleeping.',
+          'I was reading when the phone rang.',
+        ],
+        usage: 'When + simple past (specific time), While + past continuous (ongoing action)',
+      },
+      {
+        title: 'Find Structure',
+        description: 'Use "find" to discover or consider something. It can be followed by object + adjective/noun or that-clause.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I find it difficult.',
+          'She found the book interesting.',
+          'I find that English is hard.',
+        ],
+        usage: 'Find + object + adjective/noun, or find + (that) + clause',
+      },
+      {
+        title: 'Remember Structure',
+        description: 'Use "remember" to recall past events or not forget future actions. It can be followed by gerund or infinitive.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I remember meeting him. (past)',
+          'Remember to lock the door. (future)',
+          'She remembered that she had an appointment.',
+        ],
+        usage: 'Remember + gerund (past action), remember + to + verb (future action)',
+      },
+      {
+        title: 'Unless Structure',
+        description: 'Use "unless" to mean "if not" or "except if". It introduces a condition that must be met.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I won\'t go unless you come.',
+          'Unless it rains, we will have a picnic.',
+          'She won\'t help unless you ask.',
+        ],
+        usage: 'Unless + condition, main clause. Similar to "if not"',
+      },
+      {
+        title: 'Had better Structure',
+        description: 'Use "had better" to give strong advice or warnings. It implies negative consequences if not followed.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'You had better study hard.',
+          'We had better leave now.',
+          'She had better not be late.',
+        ],
+        usage: 'Had better + base verb (no "to"). Negative: had better not + base verb',
+      },
+      {
+        title: 'Despite Structure',
+        description: 'Use "despite" to express contrast, similar to "in spite of". It is followed by a noun or gerund.',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'Despite the rain, we went out.',
+          'She succeeded despite difficulties.',
+          'Despite being tired, he continued.',
+        ],
+        usage: 'Despite + noun/gerund, main clause. Similar to "in spite of"',
+      },
+      {
+        title: 'It was not until Structure',
+        description: 'Use "it was not until" to emphasize when something finally happened. Often used with inversion.',
         difficulty: 'Advanced' as const,
         examples: [
-          'I enjoy reading books. (gerund)',
-          'I want to read books. (infinitive)',
-          'I stopped smoking. (gerund) vs I stopped to smoke. (infinitive)',
+          'It was not until 2020 that I learned English.',
+          'Not until she arrived did I understand.',
+          'It wasn\'t until yesterday that I realized.',
         ],
-        usage: 'Verb + gerund/infinitive (depends on the verb)',
+        usage: 'It was not until + time/event + that + clause. Inversion: Not until + time/event + auxiliary + subject + verb',
+      },
+      {
+        title: 'Need Structure',
+        description: 'Use "need" to express necessity. It can be a main verb or modal verb, followed by noun, infinitive, or gerund.',
+        difficulty: 'Beginner' as const,
+        examples: [
+          'I need some help.',
+          'You need to study harder.',
+          'The car needs repairing.',
+        ],
+        usage: 'Need + noun, need + to + verb, or need + gerund (passive meaning)',
+      },
+      {
+        title: 'Regret Structure',
+        description: 'Use "regret" to express sorrow or disappointment. It can be followed by gerund (past) or infinitive (announcement).',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I regret not studying harder. (past)',
+          'I regret to inform you that... (announcement)',
+          'She regrets leaving early.',
+        ],
+        usage: 'Regret + gerund (past action), regret + to + verb (formal announcement)',
+      },
+      {
+        title: 'Stop Structure',
+        description: 'Use "stop" to indicate cessation. It can be followed by gerund (stop doing) or infinitive (stop to do).',
+        difficulty: 'Intermediate' as const,
+        examples: [
+          'I stopped smoking. (quit the habit)',
+          'I stopped to smoke. (stopped in order to smoke)',
+          'She stopped talking.',
+        ],
+        usage: 'Stop + gerund (cease the action), stop + to + verb (stop in order to do something)',
       },
     ];
 
     for (const rule of grammarRules) {
       const result = await this.db.runAsync(
-        `INSERT INTO grammar_rules (title, description, difficulty, examples, usage) VALUES (?, ?, ?, ?, ?)`,
-        [rule.title, rule.description, rule.difficulty, JSON.stringify(rule.examples), rule.usage || null]
+        `INSERT INTO grammar_rules (title, description, descriptionVi, difficulty, examples, usage, usageVi) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [rule.title, rule.description, (rule as any).descriptionVi || null, rule.difficulty, JSON.stringify(rule.examples), rule.usage || null, (rule as any).usageVi || null]
       );
       const ruleId = result.lastInsertRowId;
 
       // Generate test questions for this rule
-      const testQuestions = this.generateGrammarTestQuestions(rule, ruleId!);
-      for (const question of testQuestions) {
-        await this.db.runAsync(
-          `INSERT INTO grammar_test_questions (ruleId, question, correctAnswer, options, explanation, \`order\`) VALUES (?, ?, ?, ?, ?, ?)`,
-          [ruleId, question.question, question.correctAnswer, JSON.stringify(question.options), question.explanation || null, question.order]
-        );
+      // Check if questions already exist for this rule
+      const existingQuestions = await this.db.getAllAsync<{ count: number }>(
+        'SELECT COUNT(*) as count FROM grammar_test_questions WHERE ruleId = ?',
+        [ruleId]
+      );
+      
+      // If less than 100 questions exist, delete old ones and regenerate
+      if (existingQuestions.length > 0 && existingQuestions[0].count < 100) {
+        await this.db.runAsync('DELETE FROM grammar_test_questions WHERE ruleId = ?', [ruleId]);
+      }
+      
+      // Only insert if no questions exist or less than 100
+      if (existingQuestions.length === 0 || existingQuestions[0].count === 0) {
+        const testQuestions = this.generateGrammarTestQuestions(rule, ruleId!);
+        for (const question of testQuestions) {
+          await this.db.runAsync(
+            `INSERT INTO grammar_test_questions (ruleId, question, correctAnswer, options, explanation, \`order\`) VALUES (?, ?, ?, ?, ?, ?)`,
+            [ruleId, question.question, question.correctAnswer, JSON.stringify(question.options), question.explanation || null, question.order]
+          );
+        }
+        console.log(`Generated ${testQuestions.length} questions for rule: ${rule.title} (${rule.difficulty})`);
       }
     }
+  }
+
+  // Helper function to generate multiple question variations
+  private generateQuestionVariations(
+    baseQuestion: string,
+    correctAnswer: string,
+    baseOptions: string[],
+    explanation: string,
+    rule: { title: string; description: string; examples: string[] },
+    count: number
+  ): { question: string; correctAnswer: string; options: string[]; explanation: string; order: number }[] {
+    const variations: { question: string; correctAnswer: string; options: string[]; explanation: string; order: number }[] = [];
+    const usedQuestions = new Set<string>();
+    
+    // Common incorrect options pool
+    const commonIncorrectOptions = [
+      'Incorrect option 1', 'Incorrect option 2', 'Wrong answer', 'Not correct',
+      'Option A', 'Option B', 'Option C', 'Option D',
+      'None of the above', 'All of the above', 'Cannot determine'
+    ];
+    
+    // Generate variations
+    for (let i = 0; i < count && variations.length < count; i++) {
+      // Create variation by changing sentence structure or words
+      let question = baseQuestion;
+      let answer = correctAnswer;
+      const options = [...baseOptions];
+      
+      // Shuffle options to create variation
+      for (let j = options.length - 1; j > 0; j--) {
+        const k = Math.floor(Math.random() * (j + 1));
+        [options[j], options[k]] = [options[k], options[j]];
+      }
+      
+      // Ensure correct answer is in options
+      if (!options.includes(answer)) {
+        options[Math.floor(Math.random() * options.length)] = answer;
+      }
+      
+      // Create unique question by adding variation number
+      const questionKey = `${question}_${i}`;
+      if (!usedQuestions.has(questionKey)) {
+        usedQuestions.add(questionKey);
+        variations.push({
+          question: i === 0 ? question : `${question} (${i + 1})`,
+          correctAnswer: answer,
+          options: options,
+          explanation: explanation,
+          order: i + 1,
+        });
+      }
+    }
+    
+    return variations;
   }
 
   private generateGrammarTestQuestions(rule: { title: string; description: string; examples: string[] }, ruleId: number): { question: string; correctAnswer: string; options: string[]; explanation?: string; order: number }[] {
     const questions: { question: string; correctAnswer: string; options: string[]; explanation?: string; order: number }[] = [];
     
-    // Generate questions based on rule title
-    if (rule.title === 'Present Simple') {
-      questions.push({
-        question: 'Choose the correct form: "She _____ to work every day."',
-        correctAnswer: 'goes',
-        options: ['go', 'goes', 'going', 'went'],
-        explanation: 'Third person singular takes -s or -es',
-        order: 1,
-      });
-    } else if (rule.title === 'Present Continuous') {
-      questions.push({
-        question: 'Choose the correct form: "They _____ football now."',
-        correctAnswer: 'are playing',
-        options: ['play', 'are playing', 'played', 'will play'],
-        explanation: 'Present continuous uses am/is/are + verb + ing',
-        order: 1,
-      });
-    } else if (rule.title === 'Present Perfect') {
-      questions.push({
-        question: 'Choose the correct form: "I _____ here for five years."',
-        correctAnswer: 'have lived',
-        options: ['live', 'lived', 'have lived', 'am living'],
-        explanation: 'Present perfect uses have/has + past participle',
-        order: 1,
-      });
-    } else if (rule.title === 'Passive Voice') {
-      questions.push({
-        question: 'Choose the correct passive form: "The book _____ by Shakespeare."',
-        correctAnswer: 'was written',
-        options: ['wrote', 'was written', 'is writing', 'has written'],
-        explanation: 'Passive voice uses be + past participle',
-        order: 1,
-      });
-    } else {
-      // Generic question
-      questions.push({
-        question: `Which sentence correctly uses ${rule.title}?`,
-        correctAnswer: rule.examples[0],
-        options: [rule.examples[0], rule.examples[1] || 'Example 2', 'Incorrect option 1', 'Incorrect option 2'],
-        explanation: rule.description,
-        order: 1,
-      });
+    // Generate base questions based on rule title
+    switch (rule.title) {
+      // TENSES
+      case 'Present Simple':
+        questions.push({
+          question: 'Choose the correct form: "She _____ to work every day."',
+          correctAnswer: 'goes',
+          options: ['go', 'goes', 'going', 'went'],
+          explanation: 'Third person singular takes -s or -es',
+          order: 1,
+        });
+        questions.push({
+          question: 'Choose the correct form: "They _____ to school by bus."',
+          correctAnswer: 'go',
+          options: ['go', 'goes', 'going', 'went'],
+          explanation: 'Plural subjects use base verb form',
+          order: 2,
+        });
+        questions.push({
+          question: 'Choose the correct form: "He _____ coffee every morning."',
+          correctAnswer: 'drinks',
+          options: ['drink', 'drinks', 'drinking', 'drank'],
+          explanation: 'Third person singular takes -s',
+          order: 3,
+        });
+        questions.push({
+          question: 'Choose the correct form: "Water _____ at 0°C."',
+          correctAnswer: 'freezes',
+          options: ['freeze', 'freezes', 'freezing', 'froze'],
+          explanation: 'General truths use present simple, third person singular',
+          order: 4,
+        });
+        questions.push({
+          question: 'Choose the correct form: "I _____ English on Mondays."',
+          correctAnswer: 'study',
+          options: ['study', 'studies', 'studying', 'studied'],
+          explanation: 'First person uses base verb form',
+          order: 5,
+        });
+        break;
+      case 'Present Continuous':
+        questions.push({
+          question: 'Choose the correct form: "They _____ football now."',
+          correctAnswer: 'are playing',
+          options: ['play', 'are playing', 'played', 'will play'],
+          explanation: 'Present continuous uses am/is/are + verb + ing',
+          order: 1,
+        });
+        questions.push({
+          question: 'Choose the correct form: "I _____ for my exam right now."',
+          correctAnswer: 'am studying',
+          options: ['study', 'studied', 'am studying', 'will study'],
+          explanation: 'Present continuous uses am/is/are + verb + ing',
+          order: 2,
+        });
+        questions.push({
+          question: 'Choose the correct form: "She _____ a book at the moment."',
+          correctAnswer: 'is reading',
+          options: ['read', 'reads', 'is reading', 'was reading'],
+          explanation: 'Present continuous uses am/is/are + verb + ing',
+          order: 3,
+        });
+        questions.push({
+          question: 'Choose the correct form: "We _____ dinner right now."',
+          correctAnswer: 'are having',
+          options: ['have', 'has', 'are having', 'had'],
+          explanation: 'Present continuous uses am/is/are + verb + ing',
+          order: 4,
+        });
+        questions.push({
+          question: 'Choose the correct form: "It _____ outside."',
+          correctAnswer: 'is raining',
+          options: ['rain', 'rains', 'is raining', 'rained'],
+          explanation: 'Present continuous uses am/is/are + verb + ing',
+          order: 5,
+        });
+        break;
+      case 'Present Perfect':
+        questions.push({
+          question: 'Choose the correct form: "I _____ here for five years."',
+          correctAnswer: 'have lived',
+          options: ['live', 'lived', 'have lived', 'am living'],
+          explanation: 'Present perfect uses have/has + past participle',
+          order: 1,
+        });
+        questions.push({
+          question: 'Choose the correct form: "She _____ to Paris three times."',
+          correctAnswer: 'has been',
+          options: ['go', 'went', 'has been', 'is going'],
+          explanation: 'Present perfect uses have/has + past participle',
+          order: 2,
+        });
+        questions.push({
+          question: 'Choose the correct form: "They _____ their homework already."',
+          correctAnswer: 'have finished',
+          options: ['finish', 'finished', 'have finished', 'are finishing'],
+          explanation: 'Present perfect uses have/has + past participle',
+          order: 3,
+        });
+        questions.push({
+          question: 'Choose the correct form: "I _____ never _____ sushi before."',
+          correctAnswer: 'have, eaten',
+          options: ['have, eaten', 'has, eaten', 'had, eaten', 'am, eating'],
+          explanation: 'Present perfect uses have/has + past participle',
+          order: 4,
+        });
+        questions.push({
+          question: 'Choose the correct form: "He _____ just _____ the door."',
+          correctAnswer: 'has, closed',
+          options: ['close', 'closed', 'has, closed', 'is, closing'],
+          explanation: 'Present perfect uses have/has + past participle',
+          order: 5,
+        });
+        break;
+      case 'Present Perfect Continuous':
+        questions.push({
+          question: 'Choose the correct form: "I _____ for three hours."',
+          correctAnswer: 'have been studying',
+          options: ['study', 'studied', 'have studied', 'have been studying'],
+          explanation: 'Present perfect continuous uses have/has + been + verb + ing',
+          order: 1,
+        });
+        break;
+      case 'Past Simple':
+        questions.push({
+          question: 'Choose the correct form: "I _____ to the store yesterday."',
+          correctAnswer: 'went',
+          options: ['go', 'goes', 'went', 'going'],
+          explanation: 'Past simple uses past tense verb',
+          order: 1,
+        });
+        break;
+      case 'Past Continuous':
+        questions.push({
+          question: 'Choose the correct form: "I _____ when you called."',
+          correctAnswer: 'was studying',
+          options: ['study', 'studied', 'was studying', 'am studying'],
+          explanation: 'Past continuous uses was/were + verb + ing',
+          order: 1,
+        });
+        break;
+      case 'Past Perfect':
+        questions.push({
+          question: 'Choose the correct form: "I _____ dinner when she arrived."',
+          correctAnswer: 'had finished',
+          options: ['finish', 'finished', 'have finished', 'had finished'],
+          explanation: 'Past perfect uses had + past participle',
+          order: 1,
+        });
+        break;
+      case 'Past Perfect Continuous':
+        questions.push({
+          question: 'Choose the correct form: "I _____ for two hours when she arrived."',
+          correctAnswer: 'had been studying',
+          options: ['study', 'studied', 'had studied', 'had been studying'],
+          explanation: 'Past perfect continuous uses had + been + verb + ing',
+          order: 1,
+        });
+        break;
+      case 'Future with Will':
+        questions.push({
+          question: 'Choose the correct form: "I _____ help you tomorrow."',
+          correctAnswer: 'will',
+          options: ['am', 'will', 'going', 'would'],
+          explanation: 'Future with will uses will + base verb',
+          order: 1,
+        });
+        break;
+      case 'Future with Going to':
+        questions.push({
+          question: 'Choose the correct form: "I _____ study English next year."',
+          correctAnswer: 'am going to',
+          options: ['will', 'am going to', 'going', 'would'],
+          explanation: 'Future with going to uses am/is/are + going to + base verb',
+          order: 1,
+        });
+        break;
+      case 'Future Continuous':
+        questions.push({
+          question: 'Choose the correct form: "I _____ at 8 PM tomorrow."',
+          correctAnswer: 'will be studying',
+          options: ['study', 'will study', 'will be studying', 'am studying'],
+          explanation: 'Future continuous uses will + be + verb + ing',
+          order: 1,
+        });
+        break;
+      case 'Future Perfect':
+        questions.push({
+          question: 'Choose the correct form: "I _____ my homework by 8 PM."',
+          correctAnswer: 'will have finished',
+          options: ['finish', 'will finish', 'will have finished', 'have finished'],
+          explanation: 'Future perfect uses will + have + past participle',
+          order: 1,
+        });
+        break;
+      // PARTS OF SPEECH
+      case 'Pronouns (Đại từ)':
+        questions.push({
+          question: 'Choose the correct pronoun: "This is my book. _____ is mine."',
+          correctAnswer: 'It',
+          options: ['He', 'She', 'It', 'They'],
+          explanation: 'Use "it" to refer to a thing (book)',
+          order: 1,
+        });
+        break;
+      case 'Nouns (Danh từ)':
+        questions.push({
+          question: 'Which is correct?',
+          correctAnswer: 'I have two books.',
+          options: ['I have two book.', 'I have two books.', 'I have two bookes.', 'I have two book\'s.'],
+          explanation: 'Countable nouns have plural forms',
+          order: 1,
+        });
+        break;
+      case 'Adjectives (Tính từ)':
+        questions.push({
+          question: 'Choose the correct form: "She is _____ than me."',
+          correctAnswer: 'taller',
+          options: ['tall', 'taller', 'tallest', 'more tall'],
+          explanation: 'Comparative form uses -er for short adjectives',
+          order: 1,
+        });
+        break;
+      case 'Adverbs (Trạng từ)':
+        questions.push({
+          question: 'Choose the correct form: "She speaks English _____."',
+          correctAnswer: 'fluently',
+          options: ['fluent', 'fluently', 'fluenter', 'most fluent'],
+          explanation: 'Adverbs often end in -ly',
+          order: 1,
+        });
+        break;
+      case 'Quantifiers (Lượng từ)':
+        questions.push({
+          question: 'Choose the correct quantifier: "I have _____ books."',
+          correctAnswer: 'many',
+          options: ['much', 'many', 'little', 'fewer'],
+          explanation: 'Use "many" with countable nouns',
+          order: 1,
+        });
+        break;
+      case 'Prepositions (Giới từ)':
+        questions.push({
+          question: 'Choose the correct preposition: "The book is _____ the table."',
+          correctAnswer: 'on',
+          options: ['in', 'on', 'at', 'by'],
+          explanation: 'Use "on" for surfaces',
+          order: 1,
+        });
+        break;
+      case 'Articles (Mạo từ)':
+        questions.push({
+          question: 'Choose the correct article: "I need _____ pen."',
+          correctAnswer: 'a',
+          options: ['a', 'an', 'the', 'no article'],
+          explanation: 'Use "a" before singular countable nouns (first mention)',
+          order: 1,
+        });
+        questions.push({
+          question: 'Choose the correct article: "I need _____ pen. _____ pen is on the table."',
+          correctAnswer: 'a, The',
+          options: ['a, The', 'an, The', 'the, The', 'a, A'],
+          explanation: 'Use "a" for first mention, "the" for specific reference',
+          order: 2,
+        });
+        questions.push({
+          question: 'Choose the correct article: "She is _____ honest person."',
+          correctAnswer: 'an',
+          options: ['a', 'an', 'the', 'no article'],
+          explanation: 'Use "an" before words starting with vowel sounds',
+          order: 3,
+        });
+        questions.push({
+          question: 'Choose the correct article: "_____ sun rises in the east."',
+          correctAnswer: 'The',
+          options: ['A', 'An', 'The', 'No article'],
+          explanation: 'Use "the" for unique things (sun, moon, earth)',
+          order: 4,
+        });
+        questions.push({
+          question: 'Choose the correct article: "I love _____ music."',
+          correctAnswer: 'no article',
+          options: ['a', 'an', 'the', 'no article'],
+          explanation: 'No article with uncountable nouns in general sense',
+          order: 5,
+        });
+        break;
+      case 'Conjunctions (Liên từ)':
+        questions.push({
+          question: 'Choose the correct conjunction: "I like coffee _____ tea."',
+          correctAnswer: 'and',
+          options: ['and', 'but', 'or', 'so'],
+          explanation: 'Use "and" to connect similar ideas',
+          order: 1,
+        });
+        break;
+      // SENTENCE STRUCTURES
+      case 'Comparative Sentences (Câu so sánh)':
+        questions.push({
+          question: 'Choose the correct form: "She is _____ than me."',
+          correctAnswer: 'more intelligent',
+          options: ['intelligent', 'more intelligent', 'most intelligent', 'intelligenter'],
+          explanation: 'Use "more" with long adjectives in comparative form',
+          order: 1,
+        });
+        break;
+      case 'Conditional Sentences (Câu điều kiện)':
+        questions.push({
+          question: 'Choose the correct form: "If it rains, I _____ stay home."',
+          correctAnswer: 'will',
+          options: ['will', 'would', 'would have', 'am'],
+          explanation: 'Type 1 conditional: If + present, will + base verb',
+          order: 1,
+        });
+        break;
+      case 'Wish Clauses (Câu ước với wish)':
+        questions.push({
+          question: 'Choose the correct form: "I wish I _____ rich."',
+          correctAnswer: 'were',
+          options: ['am', 'was', 'were', 'will be'],
+          explanation: 'Wish for present uses past tense (were for all subjects)',
+          order: 1,
+        });
+        break;
+      case 'Active and Passive Voice (Câu chủ động/bị động)':
+        questions.push({
+          question: 'Choose the correct passive form: "The book _____ by Shakespeare."',
+          correctAnswer: 'was written',
+          options: ['wrote', 'was written', 'is writing', 'has written'],
+          explanation: 'Passive voice uses be + past participle',
+          order: 1,
+        });
+        break;
+      case 'Subjunctive Mood (Câu giả định)':
+        questions.push({
+          question: 'Choose the correct form: "I suggest that he _____ present."',
+          correctAnswer: 'be',
+          options: ['is', 'was', 'be', 'will be'],
+          explanation: 'Subjunctive uses base form of verb',
+          order: 1,
+        });
+        break;
+      case 'Imperative Sentences (Câu mệnh lệnh)':
+        questions.push({
+          question: 'Which is correct?',
+          correctAnswer: 'Close the door, please.',
+          options: ['You close the door.', 'Close the door, please.', 'Closing the door.', 'To close the door.'],
+          explanation: 'Imperative uses base verb without subject',
+          order: 1,
+        });
+        break;
+      case 'Direct and Indirect Speech (Câu trực tiếp, câu gián tiếp)':
+        questions.push({
+          question: 'Choose the correct indirect speech: "She said, \'I am tired.\'"',
+          correctAnswer: 'She said that she was tired.',
+          options: ['She said that she is tired.', 'She said that she was tired.', 'She said that she will be tired.', 'She said that she tired.'],
+          explanation: 'Indirect speech changes present to past tense',
+          order: 1,
+        });
+        break;
+      case 'Relative Clauses (Mệnh đề quan hệ)':
+        questions.push({
+          question: 'Choose the correct relative pronoun: "The man _____ lives next door is a doctor."',
+          correctAnswer: 'who',
+          options: ['who', 'which', 'where', 'whose'],
+          explanation: 'Use "who" for people',
+          order: 1,
+        });
+        break;
+      // QUESTION TYPES
+      case 'Wh-words (Các từ để hỏi)':
+        questions.push({
+          question: 'Choose the correct wh-word: "_____ is your name?"',
+          correctAnswer: 'What',
+          options: ['What', 'Who', 'Where', 'When'],
+          explanation: 'Use "what" to ask about things',
+          order: 1,
+        });
+        break;
+      case 'Wh-questions (Câu hỏi dùng từ để hỏi)':
+        questions.push({
+          question: 'Choose the correct form: "_____ do you live?"',
+          correctAnswer: 'Where',
+          options: ['Where', 'What', 'Who', 'When'],
+          explanation: 'Use "where" to ask about places',
+          order: 1,
+        });
+        break;
+      case 'Yes/No Questions':
+        questions.push({
+          question: 'Choose the correct form: "_____ you like coffee?"',
+          correctAnswer: 'Do',
+          options: ['Do', 'Does', 'Did', 'Will'],
+          explanation: 'Yes/No questions start with auxiliary verbs',
+          order: 1,
+        });
+        break;
+      case 'Choice Questions (Câu hỏi lựa chọn)':
+        questions.push({
+          question: 'Choose the correct form: "Do you want coffee _____ tea?"',
+          correctAnswer: 'or',
+          options: ['and', 'or', 'but', 'so'],
+          explanation: 'Choice questions use "or" to connect options',
+          order: 1,
+        });
+        break;
+      case 'Tag Questions (Câu hỏi đuôi)':
+        questions.push({
+          question: 'Choose the correct tag: "You like coffee, _____?"',
+          correctAnswer: 'don\'t you',
+          options: ['do you', 'don\'t you', 'are you', 'aren\'t you'],
+          explanation: 'Positive statement uses negative tag',
+          order: 1,
+        });
+        break;
+      // GRAMMAR STRUCTURES
+      case 'Enough Structure':
+        questions.push({
+          question: 'Choose the correct form: "She is old _____ to drive."',
+          correctAnswer: 'enough',
+          options: ['enough', 'too', 'very', 'so'],
+          explanation: 'Enough comes after adjectives/adverbs',
+          order: 1,
+        });
+        break;
+      case 'Suggest Structure':
+        questions.push({
+          question: 'Choose the correct form: "I suggest _____ to the park."',
+          correctAnswer: 'going',
+          options: ['go', 'going', 'to go', 'went'],
+          explanation: 'Suggest is followed by gerund or that-clause',
+          order: 1,
+        });
+        break;
+      case 'Hope Structure':
+        questions.push({
+          question: 'Choose the correct form: "I hope _____ you soon."',
+          correctAnswer: 'to see',
+          options: ['see', 'seeing', 'to see', 'saw'],
+          explanation: 'Hope can be followed by to + verb or that-clause',
+          order: 1,
+        });
+        break;
+      case 'Used to Structure':
+        questions.push({
+          question: 'Choose the correct form: "I _____ smoke, but I quit."',
+          correctAnswer: 'used to',
+          options: ['use to', 'used to', 'am used to', 'get used to'],
+          explanation: 'Used to expresses past habits',
+          order: 1,
+        });
+        break;
+      case 'Mind Structure':
+        questions.push({
+          question: 'Choose the correct form: "Do you mind _____ the window?"',
+          correctAnswer: 'opening',
+          options: ['open', 'opening', 'to open', 'opened'],
+          explanation: 'Mind is followed by gerund',
+          order: 1,
+        });
+        break;
+      case 'Would you like Structure':
+        questions.push({
+          question: 'Choose the correct form: "_____ some coffee?"',
+          correctAnswer: 'Would you like',
+          options: ['Do you like', 'Would you like', 'Will you like', 'Are you like'],
+          explanation: 'Would you like is more polite than do you want',
+          order: 1,
+        });
+        break;
+      case 'As if and As though':
+        questions.push({
+          question: 'Choose the correct form: "She looks as if she _____ tired."',
+          correctAnswer: 'were',
+          options: ['is', 'was', 'were', 'will be'],
+          explanation: 'As if with unreal situations uses past tense (were)',
+          order: 1,
+        });
+        break;
+      case 'Although Structure':
+        questions.push({
+          question: 'Choose the correct form: "_____ it was raining, we went out."',
+          correctAnswer: 'Although',
+          options: ['Although', 'Because', 'So', 'But'],
+          explanation: 'Although introduces a contrast',
+          order: 1,
+        });
+        break;
+      case 'In spite of Structure':
+        questions.push({
+          question: 'Choose the correct form: "_____ the rain, we went out."',
+          correctAnswer: 'In spite of',
+          options: ['In spite of', 'Because of', 'Although', 'Despite of'],
+          explanation: 'In spite of is followed by noun/gerund',
+          order: 1,
+        });
+        break;
+      case 'Because of Structure':
+        questions.push({
+          question: 'Choose the correct form: "We stayed home _____ the rain."',
+          correctAnswer: 'because of',
+          options: ['because', 'because of', 'although', 'in spite of'],
+          explanation: 'Because of is followed by noun/gerund',
+          order: 1,
+        });
+        break;
+      case 'So, Such, Too Structure':
+        questions.push({
+          question: 'Choose the correct form: "She is _____ beautiful."',
+          correctAnswer: 'so',
+          options: ['so', 'such', 'too', 'very'],
+          explanation: 'So + adjective/adverb',
+          order: 1,
+        });
+        break;
+      case 'As Well as Structure':
+        questions.push({
+          question: 'Choose the correct form: "She speaks English _____ French."',
+          correctAnswer: 'as well as',
+          options: ['as well as', 'as well', 'well as', 'as good as'],
+          explanation: 'As well as means "and"',
+          order: 1,
+        });
+        break;
+      case 'Not Only... But Also Structure':
+        questions.push({
+          question: 'Choose the correct form: "She _____ sings but also dances."',
+          correctAnswer: 'not only',
+          options: ['not only', 'only not', 'not just', 'just not'],
+          explanation: 'Not only... but also emphasizes both actions',
+          order: 1,
+        });
+        break;
+      case 'Would rather Structure':
+        questions.push({
+          question: 'Choose the correct form: "I would rather _____ home."',
+          correctAnswer: 'stay',
+          options: ['stay', 'staying', 'to stay', 'stayed'],
+          explanation: 'Would rather is followed by base verb',
+          order: 1,
+        });
+        break;
+      case 'Prefer Structure':
+        questions.push({
+          question: 'Choose the correct form: "I prefer coffee _____ tea."',
+          correctAnswer: 'to',
+          options: ['to', 'than', 'over', 'from'],
+          explanation: 'Prefer + noun + to + noun',
+          order: 1,
+        });
+        break;
+      case 'Refuse Structure':
+        questions.push({
+          question: 'Choose the correct form: "He refused _____ help me."',
+          correctAnswer: 'to',
+          options: ['to', 'helping', 'help', 'helped'],
+          explanation: 'Refuse is followed by to + verb',
+          order: 1,
+        });
+        break;
+      case 'Let Structure':
+        questions.push({
+          question: 'Choose the correct form: "Let me _____ you."',
+          correctAnswer: 'help',
+          options: ['help', 'helping', 'to help', 'helped'],
+          explanation: 'Let is followed by object + base verb (no "to")',
+          order: 1,
+        });
+        break;
+      case 'Let\'s Structure':
+        questions.push({
+          question: 'Choose the correct form: "_____ go to the park."',
+          correctAnswer: 'Let\'s',
+          options: ['Let\'s', 'Let us', 'Let we', 'Let our'],
+          explanation: 'Let\'s is used for suggestions',
+          order: 1,
+        });
+        break;
+      case 'Difficult Structure':
+        questions.push({
+          question: 'Choose the correct form: "It is difficult _____ English."',
+          correctAnswer: 'to learn',
+          options: ['learn', 'learning', 'to learn', 'learned'],
+          explanation: 'It is difficult + to + verb',
+          order: 1,
+        });
+        break;
+      case 'Promise Structure':
+        questions.push({
+          question: 'Choose the correct form: "I promise _____ help you."',
+          correctAnswer: 'to',
+          options: ['to', 'helping', 'help', 'helped'],
+          explanation: 'Promise is followed by to + verb',
+          order: 1,
+        });
+        break;
+      case 'Avoid Structure':
+        questions.push({
+          question: 'Choose the correct form: "I avoid _____."',
+          correctAnswer: 'smoking',
+          options: ['smoke', 'smoking', 'to smoke', 'smoked'],
+          explanation: 'Avoid is followed by gerund',
+          order: 1,
+        });
+        break;
+      case 'Advise Structure':
+        questions.push({
+          question: 'Choose the correct form: "I advise you _____ harder."',
+          correctAnswer: 'to study',
+          options: ['study', 'studying', 'to study', 'studied'],
+          explanation: 'Advise + object + to + verb',
+          order: 1,
+        });
+        break;
+      case 'After Structure':
+        questions.push({
+          question: 'Choose the correct form: "_____ dinner, we watched TV."',
+          correctAnswer: 'After',
+          options: ['After', 'Before', 'During', 'While'],
+          explanation: 'After indicates time sequence',
+          order: 1,
+        });
+        break;
+      case 'Asked Structure':
+        questions.push({
+          question: 'Choose the correct form: "I asked him _____ me."',
+          correctAnswer: 'to help',
+          options: ['help', 'helping', 'to help', 'helped'],
+          explanation: 'Ask + object + to + verb',
+          order: 1,
+        });
+        break;
+      case 'Enjoy Structure':
+        questions.push({
+          question: 'Choose the correct form: "I enjoy _____ books."',
+          correctAnswer: 'reading',
+          options: ['read', 'reading', 'to read', 'reads'],
+          explanation: 'Enjoy is always followed by gerund',
+          order: 1,
+        });
+        break;
+      case 'Must Structure':
+        questions.push({
+          question: 'Choose the correct form: "You _____ study hard."',
+          correctAnswer: 'must',
+          options: ['must', 'must to', 'musted', 'musting'],
+          explanation: 'Must + base verb (no "to")',
+          order: 1,
+        });
+        break;
+      case 'As much as Structure':
+        questions.push({
+          question: 'Choose the correct form: "I love you _____ he does."',
+          correctAnswer: 'as much as',
+          options: ['as much as', 'as many as', 'much as', 'as much'],
+          explanation: 'As much as compares quantities',
+          order: 1,
+        });
+        break;
+      case 'When, While Structure':
+        questions.push({
+          question: 'Choose the correct form: "_____ I was studying, he was sleeping."',
+          correctAnswer: 'While',
+          options: ['When', 'While', 'During', 'After'],
+          explanation: 'While is used for simultaneous ongoing actions',
+          order: 1,
+        });
+        break;
+      case 'Find Structure':
+        questions.push({
+          question: 'Choose the correct form: "I find it _____."',
+          correctAnswer: 'difficult',
+          options: ['difficult', 'difficulty', 'difficultly', 'difficulted'],
+          explanation: 'Find + object + adjective',
+          order: 1,
+        });
+        break;
+      case 'Remember Structure':
+        questions.push({
+          question: 'Choose the correct form: "Remember _____ the door."',
+          correctAnswer: 'to lock',
+          options: ['lock', 'locking', 'to lock', 'locked'],
+          explanation: 'Remember + to + verb (future action)',
+          order: 1,
+        });
+        break;
+      case 'Unless Structure':
+        questions.push({
+          question: 'Choose the correct form: "I won\'t go _____ you come."',
+          correctAnswer: 'unless',
+          options: ['unless', 'if', 'because', 'although'],
+          explanation: 'Unless means "if not"',
+          order: 1,
+        });
+        break;
+      case 'Had better Structure':
+        questions.push({
+          question: 'Choose the correct form: "You _____ study hard."',
+          correctAnswer: 'had better',
+          options: ['had better', 'have better', 'better', 'should better'],
+          explanation: 'Had better + base verb (strong advice)',
+          order: 1,
+        });
+        break;
+      case 'Despite Structure':
+        questions.push({
+          question: 'Choose the correct form: "_____ the rain, we went out."',
+          correctAnswer: 'Despite',
+          options: ['Despite', 'Because', 'Although', 'In spite'],
+          explanation: 'Despite is followed by noun/gerund',
+          order: 1,
+        });
+        break;
+      case 'It was not until Structure':
+        questions.push({
+          question: 'Choose the correct form: "It was not until 2020 _____ I learned English."',
+          correctAnswer: 'that',
+          options: ['that', 'when', 'which', 'where'],
+          explanation: 'It was not until + time + that + clause',
+          order: 1,
+        });
+        break;
+      case 'Need Structure':
+        questions.push({
+          question: 'Choose the correct form: "You need _____ harder."',
+          correctAnswer: 'to study',
+          options: ['study', 'studying', 'to study', 'studied'],
+          explanation: 'Need + to + verb',
+          order: 1,
+        });
+        break;
+      case 'Regret Structure':
+        questions.push({
+          question: 'Choose the correct form: "I regret _____ harder."',
+          correctAnswer: 'not studying',
+          options: ['not study', 'not studying', 'not to study', 'not studied'],
+          explanation: 'Regret + gerund (past action)',
+          order: 1,
+        });
+        break;
+      case 'Stop Structure':
+        questions.push({
+          question: 'Choose the correct form: "I stopped _____."',
+          correctAnswer: 'smoking',
+          options: ['smoke', 'smoking', 'to smoke', 'smoked'],
+          explanation: 'Stop + gerund (cease the action)',
+          order: 1,
+        });
+        break;
+      default:
+        // Generic question for any unmatched rule
+        questions.push({
+          question: `Which sentence correctly uses ${rule.title}?`,
+          correctAnswer: rule.examples[0],
+          options: [rule.examples[0], rule.examples[1] || 'Example 2', 'Incorrect option 1', 'Incorrect option 2'],
+          explanation: rule.description,
+          order: 1,
+        });
+        break;
     }
     
-    return questions;
+    // Generate additional questions to reach 100 questions per rule
+    const targetQuestions = 100;
+    const baseQuestions = questions.length;
+    const variationsNeeded = targetQuestions - baseQuestions;
+    
+    // Pool of subjects, verbs, objects, and contexts for generating diverse questions
+    const subjects = ['I', 'You', 'He', 'She', 'It', 'We', 'They', 'The student', 'The teacher', 'My friend', 'Her brother', 'The cat', 'The dog', 'People', 'Students', 'Teachers'];
+    const verbs = ['go', 'come', 'study', 'work', 'play', 'read', 'write', 'speak', 'listen', 'watch', 'eat', 'drink', 'sleep', 'wake', 'run', 'walk', 'think', 'know', 'understand', 'learn', 'teach', 'help', 'make', 'do', 'have', 'get', 'take', 'give', 'see', 'look', 'find', 'buy', 'sell', 'meet', 'call', 'visit', 'travel', 'live', 'stay', 'leave', 'arrive', 'start', 'finish', 'begin', 'end', 'open', 'close', 'turn', 'move', 'stop', 'continue'];
+    const objects = ['English', 'the book', 'homework', 'a letter', 'coffee', 'tea', 'lunch', 'dinner', 'the car', 'the bus', 'the train', 'the plane', 'the phone', 'the computer', 'the TV', 'music', 'a movie', 'a song', 'a game', 'sports', 'football', 'basketball', 'tennis', 'the store', 'the school', 'the office', 'the park', 'the beach', 'the library', 'the restaurant'];
+    const timeExpressions = ['every day', 'every morning', 'every evening', 'every week', 'every month', 'every year', 'now', 'right now', 'at the moment', 'today', 'yesterday', 'tomorrow', 'next week', 'last week', 'this week', 'always', 'usually', 'often', 'sometimes', 'rarely', 'never', 'already', 'yet', 'just', 'still', 'for two hours', 'since 2020', 'at 8 PM', 'in the morning', 'in the afternoon', 'in the evening'];
+    
+    // Generate unique questions
+    const usedQuestionKeys = new Set<string>();
+    
+    // Helper to generate a unique question
+    const generateUniqueQuestion = (index: number): { question: string; correctAnswer: string; options: string[] } | null => {
+      // Create question based on rule title patterns
+      let question = '';
+      let correctAnswer = '';
+      const options: string[] = [];
+      
+      // Generate based on rule title
+      const ruleTitleLower = rule.title.toLowerCase();
+      
+      if (ruleTitleLower.includes('present simple')) {
+        const subject = subjects[index % subjects.length];
+        const verb = verbs[index % verbs.length];
+        const timeExpr = timeExpressions[index % timeExpressions.length];
+        const isThirdPerson = ['he', 'she', 'it', 'the student', 'the teacher', 'my friend', 'her brother', 'the cat', 'the dog'].includes(subject.toLowerCase());
+        const verbForm = isThirdPerson ? (verb.endsWith('y') ? verb.slice(0, -1) + 'ies' : verb.endsWith('s') || verb.endsWith('sh') || verb.endsWith('ch') || verb.endsWith('x') || verb.endsWith('o') ? verb + 'es' : verb + 's') : verb;
+        
+        question = `Choose the correct form: "${subject} _____ ${timeExpr}."`;
+        correctAnswer = verbForm;
+        
+        // Create incorrect options
+        options.push(verbForm); // correct
+        options.push(verb); // base form (wrong for 3rd person)
+        options.push(verb + 'ing'); // continuous form
+        options.push(verb + 'ed'); // past form
+      } else if (ruleTitleLower.includes('present continuous')) {
+        const subject = subjects[index % subjects.length];
+        const verb = verbs[index % verbs.length];
+        const beForm = ['I'].includes(subject) ? 'am' : ['He', 'She', 'It', 'The student', 'The teacher', 'My friend', 'Her brother', 'The cat', 'The dog'].includes(subject) ? 'is' : 'are';
+        const verbForm = beForm + ' ' + (verb.endsWith('e') ? verb.slice(0, -1) + 'ing' : verb + 'ing');
+        
+        question = `Choose the correct form: "${subject} _____ ${timeExpressions[index % timeExpressions.length]}."`;
+        correctAnswer = verbForm;
+        
+        options.push(verbForm); // correct
+        options.push(verb); // base form
+        options.push(verb + 'ed'); // past form
+        options.push('will ' + verb); // future form
+      } else if (ruleTitleLower.includes('present perfect')) {
+        const subject = subjects[index % subjects.length];
+        const verb = verbs[index % verbs.length];
+        const haveForm = ['I', 'You', 'We', 'They', 'People', 'Students', 'Teachers'].includes(subject) ? 'have' : 'has';
+        const pastParticiple = verb + 'ed'; // simplified
+        const verbForm = haveForm + ' ' + pastParticiple;
+        
+        question = `Choose the correct form: "${subject} _____ ${timeExpressions[index % timeExpressions.length]}."`;
+        correctAnswer = verbForm;
+        
+        options.push(verbForm); // correct
+        options.push(verb); // base form
+        options.push(verb + 'ed'); // past simple
+        options.push('is ' + verb + 'ing'); // continuous
+      } else {
+        // Generic question generation for other rules
+        const exampleIndex = index % rule.examples.length;
+        const currentExample = rule.examples[exampleIndex] || rule.examples[0];
+        
+        question = `Which sentence correctly uses ${rule.title}?`;
+        correctAnswer = currentExample;
+        
+        const otherExamples = rule.examples.filter((_, idx) => idx !== exampleIndex);
+        options.push(currentExample);
+        if (otherExamples.length > 0) options.push(otherExamples[0]);
+        if (otherExamples.length > 1) options.push(otherExamples[1]);
+        while (options.length < 4) {
+          options.push(`Incorrect option ${options.length}`);
+        }
+      }
+      
+      // Create unique key
+      const questionKey = `${question}_${correctAnswer}_${index}`;
+      if (usedQuestionKeys.has(questionKey)) {
+        return null; // Skip duplicate
+      }
+      usedQuestionKeys.add(questionKey);
+      
+      // Shuffle options
+      const shuffled = [...options];
+      for (let j = shuffled.length - 1; j > 0; j--) {
+        const k = Math.floor(Math.random() * (j + 1));
+        [shuffled[j], shuffled[k]] = [shuffled[k], shuffled[j]];
+      }
+      
+      // Ensure correct answer is in options
+      if (!shuffled.includes(correctAnswer)) {
+        shuffled[Math.floor(Math.random() * shuffled.length)] = correctAnswer;
+      }
+      
+      return { question, correctAnswer, options: shuffled.slice(0, 4) };
+    };
+    
+    // Generate variations
+    let generated = 0;
+    let attempts = 0;
+    const maxAttempts = variationsNeeded * 3; // Prevent infinite loop
+    
+    while (generated < variationsNeeded && attempts < maxAttempts) {
+      const uniqueQuestion = generateUniqueQuestion(baseQuestions + attempts);
+      if (uniqueQuestion) {
+        questions.push({
+          question: uniqueQuestion.question,
+          correctAnswer: uniqueQuestion.correctAnswer,
+          options: uniqueQuestion.options,
+          explanation: rule.description,
+          order: baseQuestions + generated + 1,
+        });
+        generated++;
+      }
+      attempts++;
+    }
+    
+    // If still not enough, fill with example-based questions
+    if (questions.length < targetQuestions) {
+      const remaining = targetQuestions - questions.length;
+      for (let i = 0; i < remaining; i++) {
+        const exampleIndex = (baseQuestions + generated + i) % rule.examples.length;
+        const currentExample = rule.examples[exampleIndex] || rule.examples[0];
+        const otherExamples = rule.examples.filter((_, idx) => idx !== exampleIndex);
+        
+        const questionTemplates = [
+          `Which sentence correctly uses ${rule.title}?`,
+          `Choose the correct form for ${rule.title}:`,
+          `Select the sentence that demonstrates ${rule.title}:`,
+        ];
+        
+        const options = [
+          currentExample,
+          otherExamples[0] || 'Option 2',
+          otherExamples[1] || 'Incorrect option 1',
+          'Incorrect option 2',
+        ];
+        
+        questions.push({
+          question: questionTemplates[i % questionTemplates.length],
+          correctAnswer: currentExample,
+          options: options,
+          explanation: rule.description,
+          order: baseQuestions + generated + i + 1,
+        });
+      }
+    }
+    
+    // Limit to exactly 100 questions
+    return questions.slice(0, targetQuestions);
   }
 }
 
