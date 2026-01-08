@@ -21,6 +21,8 @@ export interface Flashcard {
   order: number;
 }
 
+export type TestType = 'multiple-choice' | 'fill-blank' | 'matching';
+
 export interface TestQuestion {
   id: number;
   lessonId: number;
@@ -28,6 +30,9 @@ export interface TestQuestion {
   correctAnswer: string;
   options: string;
   order: number;
+  testType?: TestType;
+  questionText?: string; // For fill-blank questions
+  matchingPairs?: { word: string; definition: string }[]; // For matching questions
 }
 
 export interface UserProgress {
@@ -45,6 +50,7 @@ export interface TestResult {
   score: number;
   totalQuestions: number;
   completedAt: string;
+  testType?: TestType;
 }
 
 export interface StudySession {
@@ -209,9 +215,17 @@ class DatabaseService {
         score INTEGER NOT NULL,
         totalQuestions INTEGER NOT NULL,
         completedAt TEXT DEFAULT CURRENT_TIMESTAMP,
+        testType TEXT,
         FOREIGN KEY (lessonId) REFERENCES lessons(id)
       );
     `);
+    
+    // Add testType column if it doesn't exist (migration)
+    try {
+      await this.db.execAsync('ALTER TABLE test_results ADD COLUMN testType TEXT');
+    } catch {
+      // Column already exists, ignore
+    }
 
     // Study sessions table
     await this.db.execAsync(`
@@ -1811,7 +1825,73 @@ class DatabaseService {
   }
 
   // Helper function to generate test questions automatically from flashcards
-  private generateTestQuestions(flashcards: Omit<Flashcard, 'id' | 'lessonId'>[]): (Omit<TestQuestion, 'id' | 'lessonId' | 'options'> & { options: string[] })[] {
+  private generateTestQuestions(
+    flashcards: Omit<Flashcard, 'id' | 'lessonId'>[],
+    testType: TestType = 'multiple-choice'
+  ): (Omit<TestQuestion, 'id' | 'lessonId' | 'options'> & { options: string[]; testType: TestType; questionText?: string; matchingPairs?: { word: string; definition: string }[] })[] {
+    if (testType === 'matching') {
+      // Generate matching questions - divide flashcards into groups of 5
+      // Each group becomes one matching question
+      const shuffledFlashcards = [...flashcards].sort(() => Math.random() - 0.5);
+      const WORDS_PER_QUESTION = 5;
+      const questions: (Omit<TestQuestion, 'id' | 'lessonId' | 'options'> & { options: string[]; testType: TestType; questionText?: string; matchingPairs?: { word: string; definition: string }[] })[] = [];
+      
+      // Divide flashcards into groups of 5 (last group may have fewer)
+      for (let i = 0; i < shuffledFlashcards.length; i += WORDS_PER_QUESTION) {
+        const group = shuffledFlashcards.slice(i, i + WORDS_PER_QUESTION);
+        
+        questions.push({
+          word: '',
+          correctAnswer: JSON.stringify(group.map(card => ({ word: card.word, definition: card.definition }))),
+          options: [],
+          order: Math.floor(i / WORDS_PER_QUESTION) + 1,
+          testType: 'matching',
+          matchingPairs: group.map(card => ({ word: card.word, definition: card.definition })),
+        });
+      }
+      
+      return questions;
+    }
+    
+    if (testType === 'fill-blank') {
+      // Generate fill-in-the-blank questions
+      return flashcards.map((card, index) => {
+        // Get 3 random words from other cards as wrong options
+        const otherWords = flashcards
+          .filter((_, i) => i !== index)
+          .map(c => c.word)
+          .sort(() => Math.random() - 0.5)
+          .slice(0, 3);
+        
+        // Create a sentence with blank using the example or a simple template
+        let questionText = '';
+        if (card.example) {
+          // Replace the word in the example with blank
+          questionText = card.example.replace(new RegExp(`\\b${card.word}\\b`, 'gi'), '______');
+        } else {
+          // Create a simple sentence template
+          questionText = `The word "______" means: ${card.definition}`;
+        }
+        
+        // If example doesn't contain the word, create a different template
+        if (questionText === card.example) {
+          questionText = `Fill in the blank: "______" means ${card.definition}`;
+        }
+        
+        const options = [card.word, ...otherWords].sort(() => Math.random() - 0.5);
+        
+        return {
+          word: card.word,
+          correctAnswer: card.word,
+          options: options.length === 4 ? options : [...options, 'Other'],
+          order: card.order,
+          testType: 'fill-blank',
+          questionText,
+        };
+      });
+    }
+    
+    // Default: multiple-choice (word -> definition)
     return flashcards.map((card, index) => {
       // Get 3 random definitions from other cards in the same lesson as wrong options
       const otherDefinitions = flashcards
@@ -1828,14 +1908,15 @@ class DatabaseService {
         correctAnswer: card.definition,
         options: options.length === 4 ? options : [...options, 'Other'],
         order: card.order,
+        testType: 'multiple-choice',
       };
     });
   }
 
-  private getTestQuestionsForLesson(lessonTitle: string, lessonId: number): (Omit<TestQuestion, 'id' | 'lessonId' | 'options'> & { options: string[] })[] {
+  private getTestQuestionsForLesson(lessonTitle: string, lessonId: number, testType: TestType = 'multiple-choice'): (Omit<TestQuestion, 'id' | 'lessonId' | 'options'> & { options: string[]; testType: TestType; questionText?: string; matchingPairs?: { word: string; definition: string }[] })[] {
     // Generate test questions automatically from flashcards
     const flashcards = this.getFlashcardsForLesson(lessonTitle, lessonId);
-    return this.generateTestQuestions(flashcards);
+    return this.generateTestQuestions(flashcards, testType);
   }
 
   private async ensureInitialized(): Promise<void> {
@@ -2012,19 +2093,25 @@ class DatabaseService {
   }
 
   // Test result methods
-  async saveTestResult(lessonId: number, score: number, totalQuestions: number): Promise<void> {
+  async saveTestResult(lessonId: number, score: number, totalQuestions: number, testType?: TestType): Promise<void> {
     await this.ensureInitialized();
     if (!this.db) throw new Error('Database not initialized');
     await this.db.runAsync(
-      'INSERT INTO test_results (lessonId, score, totalQuestions) VALUES (?, ?, ?)',
-      [lessonId, score, totalQuestions]
+      'INSERT INTO test_results (lessonId, score, totalQuestions, testType) VALUES (?, ?, ?, ?)',
+      [lessonId, score, totalQuestions, testType || null]
     );
   }
 
-  async getTestResults(lessonId?: number): Promise<TestResult[]> {
+  async getTestResults(lessonId?: number, testType?: TestType): Promise<TestResult[]> {
     await this.ensureInitialized();
     if (!this.db) throw new Error('Database not initialized');
     if (lessonId) {
+      if (testType) {
+        return await this.db.getAllAsync<TestResult>(
+          'SELECT * FROM test_results WHERE lessonId = ? AND testType = ? ORDER BY completedAt DESC',
+          [lessonId, testType]
+        );
+      }
       return await this.db.getAllAsync<TestResult>(
         'SELECT * FROM test_results WHERE lessonId = ? ORDER BY completedAt DESC',
         [lessonId]
@@ -2195,7 +2282,7 @@ class DatabaseService {
   }
 
   // Get test questions only for studied flashcards
-  async getTestQuestionsForStudiedFlashcards(lessonId: number): Promise<(Omit<TestQuestion, 'id' | 'lessonId' | 'options'> & { options: string[] })[]> {
+  async getTestQuestionsForStudiedFlashcards(lessonId: number, testType: TestType = 'multiple-choice'): Promise<(Omit<TestQuestion, 'id' | 'lessonId' | 'options'> & { options: string[]; testType: TestType; questionText?: string; matchingPairs?: { word: string; definition: string }[] })[]> {
     await this.ensureInitialized();
     if (!this.db) throw new Error('Database not initialized');
     
@@ -2214,7 +2301,7 @@ class DatabaseService {
     );
     
     // Generate test questions from studied flashcards
-    return this.generateTestQuestions(studiedFlashcards);
+    return this.generateTestQuestions(studiedFlashcards, testType);
   }
 
   // Grammar methods
@@ -2274,6 +2361,36 @@ class DatabaseService {
     }
   }
 
+  async unmarkGrammarRuleAsStudied(ruleId: number): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    await this.db.runAsync(
+      'DELETE FROM studied_grammar_rules WHERE ruleId = ?',
+      [ruleId]
+    );
+  }
+
+  async unmarkAllGrammarRulesByDifficulty(difficulty: string): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    // Get all rule IDs for this difficulty
+    const rules = await this.db.getAllAsync<{ id: number }>(
+      'SELECT id FROM grammar_rules WHERE difficulty = ?',
+      [difficulty]
+    );
+    
+    const ruleIds = rules.map(r => r.id);
+    if (ruleIds.length > 0) {
+      const placeholders = ruleIds.map(() => '?').join(',');
+      await this.db.runAsync(
+        `DELETE FROM studied_grammar_rules WHERE ruleId IN (${placeholders})`,
+        ruleIds
+      );
+    }
+  }
+
   async getStudiedGrammarRules(): Promise<StudiedGrammarRule[]> {
     await this.ensureInitialized();
     if (!this.db) throw new Error('Database not initialized');
@@ -2301,7 +2418,18 @@ class DatabaseService {
       params
     );
     
-    return questions.map(q => ({
+    // Remove duplicates before returning (in case there are any)
+    const uniqueQuestionsMap = new Map<string, typeof questions[0]>();
+    for (const q of questions) {
+      const key = q.question.trim().toLowerCase();
+      if (!uniqueQuestionsMap.has(key)) {
+        uniqueQuestionsMap.set(key, q);
+      }
+    }
+    
+    const uniqueQuestions = Array.from(uniqueQuestionsMap.values());
+    
+    return uniqueQuestions.map(q => ({
       ruleId: q.ruleId,
       question: q.question,
       correctAnswer: q.correctAnswer,
@@ -2309,6 +2437,80 @@ class DatabaseService {
       explanation: q.explanation || undefined,
       order: q.order,
     }));
+  }
+
+  async removeDuplicateGrammarQuestions(): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    // Get all questions grouped by ruleId
+    const allQuestions = await this.db.getAllAsync<{ id: number; ruleId: number; question: string; correctAnswer: string; options: string; explanation: string | null; order: number }>(
+      'SELECT * FROM grammar_test_questions ORDER BY ruleId, `order`'
+    );
+    
+    // Group by ruleId
+    const questionsByRule = new Map<number, typeof allQuestions>();
+    for (const q of allQuestions) {
+      if (!questionsByRule.has(q.ruleId)) {
+        questionsByRule.set(q.ruleId, []);
+      }
+      questionsByRule.get(q.ruleId)!.push(q);
+    }
+    
+    // For each rule, remove duplicates
+    for (const [ruleId, questions] of questionsByRule.entries()) {
+      const seenQuestions = new Map<string, number>(); // question text -> first id
+      const idsToDelete: number[] = [];
+      
+      for (const q of questions) {
+        const normalizedQuestion = q.question.trim().toLowerCase();
+        if (seenQuestions.has(normalizedQuestion)) {
+          // This is a duplicate, mark for deletion (keep the first one)
+          idsToDelete.push(q.id);
+        } else {
+          seenQuestions.set(normalizedQuestion, q.id);
+        }
+      }
+      
+      // Delete duplicates
+      if (idsToDelete.length > 0) {
+        const placeholders = idsToDelete.map(() => '?').join(',');
+        await this.db.runAsync(
+          `DELETE FROM grammar_test_questions WHERE id IN (${placeholders})`,
+          idsToDelete
+        );
+        console.log(`Removed ${idsToDelete.length} duplicate questions for ruleId ${ruleId}`);
+      }
+    }
+  }
+
+  async regenerateGrammarQuestionsForRule(ruleId: number): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) throw new Error('Database not initialized');
+    
+    // Get the rule
+    const rule = await this.getGrammarRuleById(ruleId);
+    if (!rule) return;
+    
+    // Delete all existing questions for this rule
+    await this.db.runAsync('DELETE FROM grammar_test_questions WHERE ruleId = ?', [ruleId]);
+    
+    // Generate new questions
+    const examples = rule.examples;
+    const testQuestions = this.generateGrammarTestQuestions(
+      { title: rule.title, description: rule.description, examples },
+      ruleId
+    );
+    
+    // Insert new questions
+    for (const question of testQuestions) {
+      await this.db.runAsync(
+        `INSERT INTO grammar_test_questions (ruleId, question, correctAnswer, options, explanation, \`order\`) VALUES (?, ?, ?, ?, ?, ?)`,
+        [ruleId, question.question, question.correctAnswer, JSON.stringify(question.options), question.explanation || null, question.order]
+      );
+    }
+    
+    console.log(`Regenerated ${testQuestions.length} questions for rule: ${rule.title}`);
   }
 
   async ensureGrammarRules(): Promise<void> {
@@ -2360,13 +2562,60 @@ class DatabaseService {
             { title: rule.title, description: rule.description, examples },
             rule.id
           );
-          for (const question of testQuestions) {
+          
+          // Remove duplicates before inserting
+          const uniqueQuestions = new Map<string, typeof testQuestions[0]>();
+          for (const q of testQuestions) {
+            const key = q.question.trim().toLowerCase();
+            if (!uniqueQuestions.has(key)) {
+              uniqueQuestions.set(key, q);
+            }
+          }
+          
+          const finalQuestions = Array.from(uniqueQuestions.values());
+          for (const question of finalQuestions) {
             await this.db.runAsync(
               `INSERT INTO grammar_test_questions (ruleId, question, correctAnswer, options, explanation, \`order\`) VALUES (?, ?, ?, ?, ?, ?)`,
               [rule.id, question.question, question.correctAnswer, JSON.stringify(question.options), question.explanation || null, question.order]
             );
           }
-          console.log(`Generated ${testQuestions.length} questions for rule: ${rule.title}`);
+          console.log(`Generated ${finalQuestions.length} unique questions for rule: ${rule.title}`);
+        } else {
+          // Even if we have 100+, check and remove duplicates
+          const allQuestions = await this.db.getAllAsync<{ id: number; question: string }>(
+            'SELECT id, question FROM grammar_test_questions WHERE ruleId = ?',
+            [rule.id]
+          );
+          
+          const seenQuestions = new Map<string, number>();
+          const idsToDelete: number[] = [];
+          
+          for (const q of allQuestions) {
+            const normalizedQuestion = q.question.trim().toLowerCase();
+            if (seenQuestions.has(normalizedQuestion)) {
+              idsToDelete.push(q.id);
+            } else {
+              seenQuestions.set(normalizedQuestion, q.id);
+            }
+          }
+          
+          if (idsToDelete.length > 0) {
+            const placeholders = idsToDelete.map(() => '?').join(',');
+            await this.db.runAsync(
+              `DELETE FROM grammar_test_questions WHERE id IN (${placeholders})`,
+              idsToDelete
+            );
+            console.log(`Removed ${idsToDelete.length} duplicate questions for rule: ${rule.title}`);
+            
+            // If after removing duplicates we have less than 100, regenerate
+            const newCount = await this.db.getFirstAsync<{ count: number }>(
+              'SELECT COUNT(*) as count FROM grammar_test_questions WHERE ruleId = ?',
+              [rule.id]
+            );
+            if (newCount && newCount.count < 100) {
+              await this.regenerateGrammarQuestionsForRule(rule.id);
+            }
+          }
         }
       }
     }
@@ -3219,21 +3468,65 @@ class DatabaseService {
         [ruleId]
       );
       
-      // If less than 100 questions exist, delete old ones and regenerate
-      if (existingQuestions.length > 0 && existingQuestions[0].count < 100) {
-        await this.db.runAsync('DELETE FROM grammar_test_questions WHERE ruleId = ?', [ruleId]);
-      }
-      
-      // Only insert if no questions exist or less than 100
-      if (existingQuestions.length === 0 || existingQuestions[0].count === 0) {
+      // Check for duplicates and remove them first
+      if (existingQuestions.length > 0 && existingQuestions[0].count > 0) {
+        const allQuestions = await this.db.getAllAsync<{ id: number; question: string }>(
+          'SELECT id, question FROM grammar_test_questions WHERE ruleId = ?',
+          [ruleId]
+        );
+        
+        const seenQuestions = new Map<string, number>();
+        const idsToDelete: number[] = [];
+        
+        for (const q of allQuestions) {
+          const normalizedQuestion = q.question.trim().toLowerCase();
+          if (seenQuestions.has(normalizedQuestion)) {
+            idsToDelete.push(q.id);
+          } else {
+            seenQuestions.set(normalizedQuestion, q.id);
+          }
+        }
+        
+        if (idsToDelete.length > 0) {
+          const placeholders = idsToDelete.map(() => '?').join(',');
+          await this.db.runAsync(
+            `DELETE FROM grammar_test_questions WHERE id IN (${placeholders})`,
+            idsToDelete
+          );
+          console.log(`Removed ${idsToDelete.length} duplicate questions for rule: ${rule.title}`);
+        }
+        
+        // Re-check count after removing duplicates
+        const newCount = await this.db.getFirstAsync<{ count: number }>(
+          'SELECT COUNT(*) as count FROM grammar_test_questions WHERE ruleId = ?',
+          [ruleId]
+        );
+        
+        if (newCount && newCount.count < 100) {
+          // Regenerate to get to 100 unique questions
+          await this.regenerateGrammarQuestionsForRule(ruleId);
+        }
+      } else {
+        // No questions exist, generate new ones
         const testQuestions = this.generateGrammarTestQuestions(rule, ruleId!);
-        for (const question of testQuestions) {
+        
+        // Remove duplicates before inserting
+        const uniqueQuestions = new Map<string, typeof testQuestions[0]>();
+        for (const q of testQuestions) {
+          const key = q.question.trim().toLowerCase();
+          if (!uniqueQuestions.has(key)) {
+            uniqueQuestions.set(key, q);
+          }
+        }
+        
+        const finalQuestions = Array.from(uniqueQuestions.values());
+        for (const question of finalQuestions) {
           await this.db.runAsync(
             `INSERT INTO grammar_test_questions (ruleId, question, correctAnswer, options, explanation, \`order\`) VALUES (?, ?, ?, ?, ?, ?)`,
             [ruleId, question.question, question.correctAnswer, JSON.stringify(question.options), question.explanation || null, question.order]
           );
         }
-        console.log(`Generated ${testQuestions.length} questions for rule: ${rule.title} (${rule.difficulty})`);
+        console.log(`Generated ${finalQuestions.length} unique questions for rule: ${rule.title} (${rule.difficulty})`);
       }
     }
   }
@@ -4067,8 +4360,9 @@ class DatabaseService {
     const objects = ['English', 'the book', 'homework', 'a letter', 'coffee', 'tea', 'lunch', 'dinner', 'the car', 'the bus', 'the train', 'the plane', 'the phone', 'the computer', 'the TV', 'music', 'a movie', 'a song', 'a game', 'sports', 'football', 'basketball', 'tennis', 'the store', 'the school', 'the office', 'the park', 'the beach', 'the library', 'the restaurant'];
     const timeExpressions = ['every day', 'every morning', 'every evening', 'every week', 'every month', 'every year', 'now', 'right now', 'at the moment', 'today', 'yesterday', 'tomorrow', 'next week', 'last week', 'this week', 'always', 'usually', 'often', 'sometimes', 'rarely', 'never', 'already', 'yet', 'just', 'still', 'for two hours', 'since 2020', 'at 8 PM', 'in the morning', 'in the afternoon', 'in the evening'];
     
-    // Generate unique questions
+    // Generate unique questions - track by content, not just question text
     const usedQuestionKeys = new Set<string>();
+    const usedContentKeys = new Set<string>(); // Track subject+verb+time combinations
     
     // Helper to generate a unique question
     const generateUniqueQuestion = (index: number): { question: string; correctAnswer: string; options: string[] } | null => {
@@ -4081,53 +4375,208 @@ class DatabaseService {
       const ruleTitleLower = rule.title.toLowerCase();
       
       if (ruleTitleLower.includes('present simple')) {
-        const subject = subjects[index % subjects.length];
-        const verb = verbs[index % verbs.length];
-        const timeExpr = timeExpressions[index % timeExpressions.length];
+        // Use combination of index with different multipliers to ensure maximum variety
+        // Try different combinations until we find a unique one
+        let subjectIndex, verbIndex, timeIndex, subject, verb, timeExpr;
+        let contentKey = '';
+        let attempts = 0;
+        const maxAttempts = 100;
+        
+        do {
+          // Use different prime numbers and index combinations to maximize variety
+          subjectIndex = ((index * 7 + attempts * 17) % subjects.length);
+          verbIndex = ((index * 11 + attempts * 19) % verbs.length);
+          timeIndex = ((index * 13 + attempts * 23) % timeExpressions.length);
+          subject = subjects[subjectIndex];
+          verb = verbs[verbIndex];
+          timeExpr = timeExpressions[timeIndex];
+          contentKey = `${subject.toLowerCase()}_${verb.toLowerCase()}_${timeExpr.toLowerCase()}`;
+          attempts++;
+        } while (usedContentKeys.has(contentKey) && attempts < maxAttempts);
+        
+        if (attempts >= maxAttempts) {
+          return null; // Couldn't find unique combination
+        }
+        
+        usedContentKeys.add(contentKey);
+        
         const isThirdPerson = ['he', 'she', 'it', 'the student', 'the teacher', 'my friend', 'her brother', 'the cat', 'the dog'].includes(subject.toLowerCase());
         const verbForm = isThirdPerson ? (verb.endsWith('y') ? verb.slice(0, -1) + 'ies' : verb.endsWith('s') || verb.endsWith('sh') || verb.endsWith('ch') || verb.endsWith('x') || verb.endsWith('o') ? verb + 'es' : verb + 's') : verb;
         
-        question = `Choose the correct form: "${subject} _____ ${timeExpr}."`;
+        // Create unique question by varying the sentence structure
+        const sentenceVariations = [
+          `Choose the correct form: "${subject} _____ ${timeExpr}."`,
+          `Select the correct form: "${subject} _____ ${timeExpr}."`,
+          `Which form is correct: "${subject} _____ ${timeExpr}."`,
+          `Pick the right form: "${subject} _____ ${timeExpr}."`,
+          `What is the correct form: "${subject} _____ ${timeExpr}."`,
+        ];
+        const variationIndex = (index + attempts) % sentenceVariations.length;
+        question = sentenceVariations[variationIndex];
         correctAnswer = verbForm;
         
-        // Create incorrect options
+        // Create incorrect options with variations - use different verbs for wrong options
+        const wrongVerb1 = verbs[(verbIndex + 1) % verbs.length];
+        const wrongVerb2 = verbs[(verbIndex + 2) % verbs.length];
+        
+        const wrongOptions = [
+          verb, // base form (wrong for 3rd person)
+          verb + 'ing', // continuous form
+          verb + 'ed', // past form
+          'will ' + verb, // future form
+          'have ' + verb + 'ed', // perfect form
+          wrongVerb1, // different verb
+          wrongVerb2 + (isThirdPerson ? 's' : ''), // different verb with correct form
+        ];
         options.push(verbForm); // correct
-        options.push(verb); // base form (wrong for 3rd person)
-        options.push(verb + 'ing'); // continuous form
-        options.push(verb + 'ed'); // past form
+        // Add 3 wrong options, ensuring variety and no duplicates
+        const usedWrongOptions = new Set<string>();
+        usedWrongOptions.add(verbForm);
+        for (let i = 0; i < 10 && options.length < 4; i++) {
+          const wrongOption = wrongOptions[(index + i) % wrongOptions.length];
+          if (!usedWrongOptions.has(wrongOption)) {
+            options.push(wrongOption);
+            usedWrongOptions.add(wrongOption);
+          }
+        }
+        // Fill remaining slots if needed
+        let fillerIndex = 1;
+        while (options.length < 4) {
+          const filler = `Incorrect option ${fillerIndex}`;
+          if (!usedWrongOptions.has(filler)) {
+            options.push(filler);
+            usedWrongOptions.add(filler);
+          }
+          fillerIndex++;
+        }
       } else if (ruleTitleLower.includes('present continuous')) {
-        const subject = subjects[index % subjects.length];
-        const verb = verbs[index % verbs.length];
+        let subjectIndex, verbIndex, timeIndex, subject, verb, timeExpr;
+        let contentKey = '';
+        let attempts = 0;
+        const maxAttempts = 100;
+        
+        do {
+          subjectIndex = ((index * 7 + attempts * 17) % subjects.length);
+          verbIndex = ((index * 11 + attempts * 19) % verbs.length);
+          timeIndex = ((index * 13 + attempts * 23) % timeExpressions.length);
+          subject = subjects[subjectIndex];
+          verb = verbs[verbIndex];
+          timeExpr = timeExpressions[timeIndex];
+          contentKey = `cont_${subject.toLowerCase()}_${verb.toLowerCase()}_${timeExpr.toLowerCase()}`;
+          attempts++;
+        } while (usedContentKeys.has(contentKey) && attempts < maxAttempts);
+        
+        if (attempts >= maxAttempts) {
+          return null;
+        }
+        
+        usedContentKeys.add(contentKey);
+        
         const beForm = ['I'].includes(subject) ? 'am' : ['He', 'She', 'It', 'The student', 'The teacher', 'My friend', 'Her brother', 'The cat', 'The dog'].includes(subject) ? 'is' : 'are';
         const verbForm = beForm + ' ' + (verb.endsWith('e') ? verb.slice(0, -1) + 'ing' : verb + 'ing');
         
-        question = `Choose the correct form: "${subject} _____ ${timeExpressions[index % timeExpressions.length]}."`;
+        const sentenceVariations = [
+          `Choose the correct form: "${subject} _____ ${timeExpr}."`,
+          `Select the correct form: "${subject} _____ ${timeExpr}."`,
+          `Which form is correct: "${subject} _____ ${timeExpr}."`,
+        ];
+        question = sentenceVariations[(index + attempts) % sentenceVariations.length];
         correctAnswer = verbForm;
         
+        const wrongVerb1 = verbs[(verbIndex + 1) % verbs.length];
+        const wrongOptions = [
+          verb, // base form
+          verb + 'ed', // past form
+          'will ' + verb, // future form
+          beForm + ' ' + wrongVerb1 + (wrongVerb1.endsWith('e') ? wrongVerb1.slice(0, -1) + 'ing' : wrongVerb1 + 'ing'), // different verb continuous
+        ];
         options.push(verbForm); // correct
-        options.push(verb); // base form
-        options.push(verb + 'ed'); // past form
-        options.push('will ' + verb); // future form
+        for (let i = 0; i < 3 && i < wrongOptions.length; i++) {
+          if (!options.includes(wrongOptions[i])) {
+            options.push(wrongOptions[i]);
+          }
+        }
+        while (options.length < 4) {
+          options.push(`Incorrect option ${options.length}`);
+        }
       } else if (ruleTitleLower.includes('present perfect')) {
-        const subject = subjects[index % subjects.length];
-        const verb = verbs[index % verbs.length];
+        let subjectIndex, verbIndex, timeIndex, subject, verb, timeExpr;
+        let contentKey = '';
+        let attempts = 0;
+        const maxAttempts = 100;
+        
+        do {
+          subjectIndex = ((index * 7 + attempts * 17) % subjects.length);
+          verbIndex = ((index * 11 + attempts * 19) % verbs.length);
+          timeIndex = ((index * 13 + attempts * 23) % timeExpressions.length);
+          subject = subjects[subjectIndex];
+          verb = verbs[verbIndex];
+          timeExpr = timeExpressions[timeIndex];
+          contentKey = `perf_${subject.toLowerCase()}_${verb.toLowerCase()}_${timeExpr.toLowerCase()}`;
+          attempts++;
+        } while (usedContentKeys.has(contentKey) && attempts < maxAttempts);
+        
+        if (attempts >= maxAttempts) {
+          return null;
+        }
+        
+        usedContentKeys.add(contentKey);
+        
         const haveForm = ['I', 'You', 'We', 'They', 'People', 'Students', 'Teachers'].includes(subject) ? 'have' : 'has';
         const pastParticiple = verb + 'ed'; // simplified
         const verbForm = haveForm + ' ' + pastParticiple;
         
-        question = `Choose the correct form: "${subject} _____ ${timeExpressions[index % timeExpressions.length]}."`;
+        const sentenceVariations = [
+          `Choose the correct form: "${subject} _____ ${timeExpr}."`,
+          `Select the correct form: "${subject} _____ ${timeExpr}."`,
+          `Which form is correct: "${subject} _____ ${timeExpr}."`,
+        ];
+        question = sentenceVariations[(index + attempts) % sentenceVariations.length];
         correctAnswer = verbForm;
         
+        const wrongVerb1 = verbs[(verbIndex + 1) % verbs.length];
+        const wrongOptions = [
+          verb, // base form
+          verb + 'ed', // past simple
+          'is ' + verb + 'ing', // continuous
+          haveForm + ' ' + wrongVerb1 + 'ed', // different verb perfect
+        ];
         options.push(verbForm); // correct
-        options.push(verb); // base form
-        options.push(verb + 'ed'); // past simple
-        options.push('is ' + verb + 'ing'); // continuous
+        for (let i = 0; i < 3 && i < wrongOptions.length; i++) {
+          if (!options.includes(wrongOptions[i])) {
+            options.push(wrongOptions[i]);
+          }
+        }
+        while (options.length < 4) {
+          options.push(`Incorrect option ${options.length}`);
+        }
       } else {
-        // Generic question generation for other rules
-        const exampleIndex = index % rule.examples.length;
-        const currentExample = rule.examples[exampleIndex] || rule.examples[0];
+        // Generic question generation for other rules with variations
+        let exampleIndex, currentExample, contentKey;
+        let attempts = 0;
+        const maxAttempts = 100;
         
-        question = `Which sentence correctly uses ${rule.title}?`;
+        do {
+          exampleIndex = ((index * 7 + attempts * 17) % rule.examples.length);
+          currentExample = rule.examples[exampleIndex] || rule.examples[0];
+          contentKey = `gen_${rule.title.toLowerCase()}_${exampleIndex}_${index + attempts}`;
+          attempts++;
+        } while (usedContentKeys.has(contentKey) && attempts < maxAttempts);
+        
+        if (attempts >= maxAttempts) {
+          return null;
+        }
+        
+        usedContentKeys.add(contentKey);
+        
+        const questionTemplates = [
+          `Which sentence correctly uses ${rule.title}?`,
+          `Choose the correct form for ${rule.title}:`,
+          `Select the sentence that demonstrates ${rule.title}:`,
+          `Which option correctly applies ${rule.title}?`,
+          `What is the correct form for ${rule.title}?`,
+        ];
+        question = `${questionTemplates[(index + attempts) % questionTemplates.length]} (${index + attempts})`;
         correctAnswer = currentExample;
         
         const otherExamples = rule.examples.filter((_, idx) => idx !== exampleIndex);
@@ -4135,12 +4584,17 @@ class DatabaseService {
         if (otherExamples.length > 0) options.push(otherExamples[0]);
         if (otherExamples.length > 1) options.push(otherExamples[1]);
         while (options.length < 4) {
-          options.push(`Incorrect option ${options.length}`);
+          const filler = `Incorrect option ${options.length}`;
+          if (!options.includes(filler)) {
+            options.push(filler);
+          } else {
+            options.push(`Incorrect option ${options.length + 10}`);
+          }
         }
       }
       
-      // Create unique key
-      const questionKey = `${question}_${correctAnswer}_${index}`;
+      // Create unique key based on question text (normalized)
+      const questionKey = question.trim().toLowerCase();
       if (usedQuestionKeys.has(questionKey)) {
         return null; // Skip duplicate
       }
@@ -4161,13 +4615,15 @@ class DatabaseService {
       return { question, correctAnswer, options: shuffled.slice(0, 4) };
     };
     
-    // Generate variations
+    // Generate variations - try different starting indices to maximize variety
     let generated = 0;
     let attempts = 0;
-    const maxAttempts = variationsNeeded * 3; // Prevent infinite loop
+    const maxAttempts = variationsNeeded * 20; // Increase attempts significantly
     
     while (generated < variationsNeeded && attempts < maxAttempts) {
-      const uniqueQuestion = generateUniqueQuestion(baseQuestions + attempts);
+      // Use different starting points and multipliers to ensure variety
+      const variationIndex = baseQuestions + generated + (attempts * 31); // Use prime number multiplier
+      const uniqueQuestion = generateUniqueQuestion(variationIndex);
       if (uniqueQuestion) {
         questions.push({
           question: uniqueQuestion.question,
@@ -4181,34 +4637,61 @@ class DatabaseService {
       attempts++;
     }
     
-    // If still not enough, fill with example-based questions
+    // If still not enough, fill with example-based questions with variations
     if (questions.length < targetQuestions) {
       const remaining = targetQuestions - questions.length;
-      for (let i = 0; i < remaining; i++) {
-        const exampleIndex = (baseQuestions + generated + i) % rule.examples.length;
+      let fillAttempts = 0;
+      const maxFillAttempts = remaining * 10;
+      
+      for (let i = 0; i < remaining && fillAttempts < maxFillAttempts; fillAttempts++) {
+        const exampleIndex = ((baseQuestions + generated + i + fillAttempts) * 7) % rule.examples.length;
         const currentExample = rule.examples[exampleIndex] || rule.examples[0];
         const otherExamples = rule.examples.filter((_, idx) => idx !== exampleIndex);
         
+        // Create unique question templates with variations
         const questionTemplates = [
           `Which sentence correctly uses ${rule.title}?`,
           `Choose the correct form for ${rule.title}:`,
           `Select the sentence that demonstrates ${rule.title}:`,
+          `Which option correctly applies ${rule.title}?`,
+          `What is the correct form for ${rule.title}?`,
         ];
         
+        // Create unique question by adding unique identifier
+        const uniqueId = baseQuestions + generated + i + fillAttempts;
+        const questionText = `${questionTemplates[uniqueId % questionTemplates.length]} (Q${uniqueId})`;
+        const questionKey = questionText.trim().toLowerCase();
+        const contentKey = `fill_${rule.title.toLowerCase()}_${exampleIndex}_${uniqueId}`;
+        
+        // Skip if already exists
+        if (usedQuestionKeys.has(questionKey) || usedContentKeys.has(contentKey)) {
+          continue;
+        }
+        usedQuestionKeys.add(questionKey);
+        usedContentKeys.add(contentKey);
+        
+        // Generate varied incorrect options
         const options = [
           currentExample,
-          otherExamples[0] || 'Option 2',
-          otherExamples[1] || 'Incorrect option 1',
-          'Incorrect option 2',
+          otherExamples[0] || `Incorrect option ${uniqueId}`,
+          otherExamples[1] || `Incorrect option ${uniqueId + 1}`,
+          `Incorrect option ${uniqueId + 2}`,
         ];
         
+        // Shuffle options
+        for (let j = options.length - 1; j > 0; j--) {
+          const k = Math.floor(Math.random() * (j + 1));
+          [options[j], options[k]] = [options[k], options[j]];
+        }
+        
         questions.push({
-          question: questionTemplates[i % questionTemplates.length],
+          question: questionText,
           correctAnswer: currentExample,
           options: options,
           explanation: rule.description,
           order: baseQuestions + generated + i + 1,
         });
+        i++;
       }
     }
     

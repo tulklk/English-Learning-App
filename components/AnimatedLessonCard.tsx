@@ -15,7 +15,11 @@ interface AnimatedLessonCardProps {
   icon: string;
   cardCount: number;
   studiedCount?: number;
-  testResult?: { score: number; totalQuestions: number } | null;
+  testResults?: {
+    'multiple-choice'?: { score: number; totalQuestions: number };
+    'fill-blank'?: { score: number; totalQuestions: number };
+    'matching'?: { score: number; totalQuestions: number };
+  };
   difficultyColors: { bg: string; text: string };
   onStudy: () => void;
   onTest: () => void;
@@ -30,7 +34,7 @@ export default function AnimatedLessonCard({
   icon,
   cardCount,
   studiedCount = 0,
-  testResult,
+  testResults,
   difficultyColors,
   onStudy,
   onTest,
@@ -103,21 +107,63 @@ export default function AnimatedLessonCard({
             {studiedCount !== undefined && studiedCount > 0 && (
               <Text style={styles.studiedCount}>{studiedCount} studied</Text>
             )}
-            {testResult && (
-              <View style={styles.testResultBadge}>
-                {testResult.score === testResult.totalQuestions ? (
-                  <View style={styles.testResultPerfect}>
-                    <Ionicons name="checkmark-circle" size={14} color="#4CAF50" />
-                    <Text style={styles.testResultTextPerfect}>
-                      Perfect: {testResult.score}/{testResult.totalQuestions}
-                    </Text>
+            {testResults && (
+              <View style={styles.testResultsContainer}>
+                {testResults['multiple-choice'] && (
+                  <View style={styles.testResultBadge}>
+                    {testResults['multiple-choice'].score === testResults['multiple-choice'].totalQuestions ? (
+                      <View style={styles.testResultPerfect}>
+                        <Ionicons name="checkmark-circle" size={12} color="#4CAF50" />
+                        <Text style={styles.testResultTextPerfect}>
+                          MC: {testResults['multiple-choice'].score}/{testResults['multiple-choice'].totalQuestions}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.testResultWithErrors}>
+                        <Ionicons name="alert-circle" size={12} color="#F44336" />
+                        <Text style={styles.testResultTextWithErrors}>
+                          MC: {testResults['multiple-choice'].score}/{testResults['multiple-choice'].totalQuestions}
+                        </Text>
+                      </View>
+                    )}
                   </View>
-                ) : (
-                  <View style={styles.testResultWithErrors}>
-                    <Ionicons name="alert-circle" size={14} color="#F44336" />
-                    <Text style={styles.testResultTextWithErrors}>
-                      {testResult.totalQuestions - testResult.score} wrong: {testResult.score}/{testResult.totalQuestions}
-                    </Text>
+                )}
+                {testResults['fill-blank'] && (
+                  <View style={styles.testResultBadge}>
+                    {testResults['fill-blank'].score === testResults['fill-blank'].totalQuestions ? (
+                      <View style={styles.testResultPerfect}>
+                        <Ionicons name="checkmark-circle" size={12} color="#4CAF50" />
+                        <Text style={styles.testResultTextPerfect}>
+                          FB: {testResults['fill-blank'].score}/{testResults['fill-blank'].totalQuestions}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.testResultWithErrors}>
+                        <Ionicons name="alert-circle" size={12} color="#F44336" />
+                        <Text style={styles.testResultTextWithErrors}>
+                          FB: {testResults['fill-blank'].score}/{testResults['fill-blank'].totalQuestions}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                )}
+                {testResults['matching'] && (
+                  <View style={styles.testResultBadge}>
+                    {testResults['matching'].score === testResults['matching'].totalQuestions ? (
+                      <View style={styles.testResultPerfect}>
+                        <Ionicons name="checkmark-circle" size={12} color="#4CAF50" />
+                        <Text style={styles.testResultTextPerfect}>
+                          MT: {testResults['matching'].score}/{testResults['matching'].totalQuestions}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.testResultWithErrors}>
+                        <Ionicons name="alert-circle" size={12} color="#F44336" />
+                        <Text style={styles.testResultTextWithErrors}>
+                          MT: {testResults['matching'].score}/{testResults['matching'].totalQuestions}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                 )}
               </View>
@@ -254,8 +300,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  testResultBadge: {
+  testResultsContainer: {
     marginTop: 4,
+    gap: 2,
+  },
+  testResultBadge: {
+    marginTop: 2,
   },
   testResultPerfect: {
     flexDirection: 'row',

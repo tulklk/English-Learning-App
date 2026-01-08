@@ -3,19 +3,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
+    Alert,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from 'react-native';
 import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withDelay,
-  withSpring,
-  withTiming,
+    useAnimatedStyle,
+    useSharedValue,
+    withDelay,
+    withTiming,
 } from 'react-native-reanimated';
 
 interface GrammarRuleWithProgress extends GrammarRule {
@@ -71,6 +70,10 @@ export default function GrammarScreen() {
   const loadGrammarRules = useCallback(async () => {
     try {
       await dbService.init();
+      
+      // Remove duplicates from all grammar questions first
+      await dbService.removeDuplicateGrammarQuestions();
+      
       const allRules = await dbService.getAllGrammarRules();
       const studiedRules = await dbService.getStudiedGrammarRules();
       const studiedIds = new Set(studiedRules.map(r => r.ruleId));
@@ -97,7 +100,7 @@ export default function GrammarScreen() {
   useEffect(() => {
     if (testQuestions.length > 0) {
       const newProgress = ((testCurrentIndex + 1) / testQuestions.length) * 100;
-      progressWidth.value = withSpring(newProgress, { damping: 20, stiffness: 200 });
+      progressWidth.value = withTiming(newProgress, { duration: 300 });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testCurrentIndex, testQuestions.length]);
@@ -121,6 +124,9 @@ export default function GrammarScreen() {
   const loadGrammarTestData = async () => {
     try {
       await dbService.init();
+      
+      // Remove duplicates first to ensure clean data
+      await dbService.removeDuplicateGrammarQuestions();
       
       // Get all studied rules
       const studiedRules = await dbService.getStudiedGrammarRules();
@@ -192,19 +198,40 @@ export default function GrammarScreen() {
       // If we have less than 30 questions, fill the rest randomly from all available
       if (selectedQuestions.length < 30) {
         const remaining = 30 - selectedQuestions.length;
-        // Create a set of selected question IDs (using ruleId + question + order as unique identifier)
-        const selectedQuestionIds = new Set(
-          selectedQuestions.map(q => `${q.ruleId}-${q.question}-${q.order}`)
+        // Create a set of selected question unique keys (using question text as unique identifier to avoid duplicates)
+        const selectedQuestionKeys = new Set(
+          selectedQuestions.map(q => q.question.trim().toLowerCase())
         );
         const allRemaining = filteredQuestions.filter(
-          q => !selectedQuestionIds.has(`${q.ruleId}-${q.question}-${q.order}`)
+          q => !selectedQuestionKeys.has(q.question.trim().toLowerCase())
         );
         const shuffledRemaining = shuffleArray(allRemaining);
         selectedQuestions.push(...shuffledRemaining.slice(0, Math.min(remaining, shuffledRemaining.length)));
       }
 
       // Final shuffle of all selected questions to mix difficulties
-      const finalQuestions = shuffleArray(selectedQuestions).slice(0, 30);
+      // Remove duplicates based on question text to ensure no repeated questions
+      const uniqueQuestionsMap = new Map<string, typeof filteredQuestions[0]>();
+      for (const q of selectedQuestions) {
+        const key = q.question.trim().toLowerCase();
+        if (!uniqueQuestionsMap.has(key)) {
+          uniqueQuestionsMap.set(key, q);
+        }
+      }
+      let uniqueQuestions = Array.from(uniqueQuestionsMap.values());
+      
+      // If we still don't have 30 unique questions, try to get more from all available
+      if (uniqueQuestions.length < 30) {
+        const remaining = 30 - uniqueQuestions.length;
+        const usedKeys = new Set(uniqueQuestions.map(q => q.question.trim().toLowerCase()));
+        const additionalQuestions = filteredQuestions.filter(
+          q => !usedKeys.has(q.question.trim().toLowerCase())
+        );
+        const shuffledAdditional = shuffleArray(additionalQuestions);
+        uniqueQuestions = [...uniqueQuestions, ...shuffledAdditional.slice(0, remaining)];
+      }
+      
+      const finalQuestions = shuffleArray(uniqueQuestions).slice(0, 30);
       
       console.log(`Loaded ${finalQuestions.length} grammar test questions from ${studiedRulesData.length} studied rules`);
       console.log(`Questions distribution: ${selectedDifficultiesArray.map(d => {
@@ -251,7 +278,7 @@ export default function GrammarScreen() {
     setTestIsAnswerCorrect(isCorrect);
     setTestShowAnswerFeedback(true);
     
-    feedbackScale.value = withSpring(1, { damping: 20, stiffness: 250 });
+    feedbackScale.value = withTiming(1, { duration: 200 });
     feedbackOpacity.value = withTiming(1, { duration: 150 });
   };
 
@@ -266,23 +293,23 @@ export default function GrammarScreen() {
     feedbackOpacity.value = 0;
 
     if (testCurrentIndex < testQuestions.length - 1) {
-      questionCardOpacity.value = withTiming(0, { duration: 100 });
-      questionCardTranslateX.value = withSpring(-300, { damping: 20, stiffness: 300 });
+      questionCardOpacity.value = withTiming(0, { duration: 150 });
+      questionCardTranslateX.value = withTiming(-300, { duration: 200 });
       
       setTimeout(() => {
         setTestCurrentIndex(testCurrentIndex + 1);
         setTestSelectedAnswer(newAnswers[testCurrentIndex + 1] || null);
         questionCardTranslateX.value = 300;
-        questionCardOpacity.value = withTiming(1, { duration: 100 });
-        questionCardTranslateX.value = withSpring(0, { damping: 20, stiffness: 300 });
-      }, 100);
+        questionCardOpacity.value = withTiming(1, { duration: 150 });
+        questionCardTranslateX.value = withTiming(0, { duration: 200 });
+      }, 150);
     } else {
       calculateTestScore(newAnswers);
     }
   };
 
   const calculateTestScore = async (finalAnswers: Record<number, string>) => {
-    resultScale.value = withSpring(1, { damping: 20, stiffness: 250 });
+    resultScale.value = withTiming(1, { duration: 300 });
     resultOpacity.value = withTiming(1, { duration: 200 });
     
     let correct = 0;
@@ -345,6 +372,32 @@ export default function GrammarScreen() {
   const handleStudyRule = async (ruleId: number) => {
     await dbService.markGrammarRuleAsStudied(ruleId);
     loadGrammarRules();
+  };
+
+  const handleUnstudyRule = async (ruleId: number) => {
+    await dbService.unmarkGrammarRuleAsStudied(ruleId);
+    loadGrammarRules();
+  };
+
+  const handleUnstudyAllInLevel = async () => {
+    Alert.alert(
+      'Bỏ đánh dấu tất cả',
+      `Bạn có chắc chắn muốn bỏ đánh dấu "đã học" cho tất cả grammar rules ở mức độ ${selectedDifficulty}?`,
+      [
+        {
+          text: 'Hủy',
+          style: 'cancel',
+        },
+        {
+          text: 'Xác nhận',
+          style: 'destructive',
+          onPress: async () => {
+            await dbService.unmarkAllGrammarRulesByDifficulty(selectedDifficulty);
+            loadGrammarRules();
+          },
+        },
+      ]
+    );
   };
 
   const handleTestGrammar = () => {
@@ -701,6 +754,21 @@ export default function GrammarScreen() {
         })}
       </View>
 
+      {/* Unmark All Button */}
+      {filteredRules.some(rule => rule.studied) && (
+        <View style={styles.unmarkAllContainer}>
+          <TouchableOpacity
+            style={styles.unmarkAllButton}
+            onPress={handleUnstudyAllInLevel}
+          >
+            <Ionicons name="close-circle-outline" size={18} color="#F44336" />
+            <Text style={styles.unmarkAllButtonText}>
+              Bỏ đánh dấu tất cả ({filteredRules.filter(r => r.studied).length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Grammar Rules List */}
       <View style={styles.rulesContainer}>
         {filteredRules.length === 0 ? (
@@ -722,6 +790,7 @@ export default function GrammarScreen() {
                 colors={colors}
                 onToggle={() => toggleRule(rule.id)}
                 onStudy={() => handleStudyRule(rule.id)}
+                onUnstudy={() => handleUnstudyRule(rule.id)}
               />
             );
           })
@@ -744,6 +813,7 @@ const AnimatedGrammarCard = ({
   colors,
   onToggle,
   onStudy,
+  onUnstudy,
 }: {
   rule: GrammarRuleWithProgress;
   index: number;
@@ -751,6 +821,7 @@ const AnimatedGrammarCard = ({
   colors: { bg: string; text: string };
   onToggle: () => void;
   onStudy: () => void;
+  onUnstudy: () => void;
 }) => {
   const cardOpacity = useSharedValue(0);
   const cardTranslateY = useSharedValue(50);
@@ -763,7 +834,7 @@ const AnimatedGrammarCard = ({
     );
     cardTranslateY.value = withDelay(
       index * 100,
-      withSpring(0, { damping: 15, stiffness: 100 })
+      withTiming(0, { duration: 300 })
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index]);
@@ -844,13 +915,21 @@ const AnimatedGrammarCard = ({
             </View>
           )}
 
-          {!rule.studied && (
+          {!rule.studied ? (
             <TouchableOpacity
               style={styles.studyButton}
               onPress={onStudy}
             >
               <Ionicons name="checkmark-circle" size={20} color="#fff" />
               <Text style={styles.studyButtonText}>Mark as Studied</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.unstudyButton}
+              onPress={onUnstudy}
+            >
+              <Ionicons name="close-circle" size={20} color="#fff" />
+              <Text style={styles.unstudyButtonText}>Unmark as Studied</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -1047,6 +1126,43 @@ const styles = StyleSheet.create({
   },
   studyButtonText: {
     color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  unstudyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F44336',
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    gap: 8,
+    marginTop: 8,
+  },
+  unstudyButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  unmarkAllContainer: {
+    paddingHorizontal: 20,
+    marginBottom: 12,
+  },
+  unmarkAllButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFEBEE',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#F44336',
+    gap: 8,
+  },
+  unmarkAllButtonText: {
+    color: '#F44336',
     fontSize: 14,
     fontWeight: '600',
   },
